@@ -1,0 +1,557 @@
+"""v3 single batch pipeline: every dropped folder / ZIP / .unitypackage / model file -> all models -> PNGs.
+
+GUI drops, drops onto MESHNOTE.exe (argv) and "Open with" all call :func:`run_batch`.
+No model is ever "chosen": every supported model file found is analysed and gets its own
+image set.  A failure in one model or one input never stops the others.
+
+.unitypackage: dropped directly, its models (and images, for texture relinking) are rebuilt
+in a temp folder and analysed.  Found inside a folder / ZIP, it is expanded only when that
+folder / ZIP holds no model files of its own (BOOTH sets often ship the same FBX both loose
+and inside the package; analysing both would duplicate every image set).
+
+Output (never inside the input)::
+
+    <parent of the folder / ZIP / file>/MESHNOTE_Output/<input name>[_002]/
+        analysis.log                       batch log (relative paths only)
+        <model id>/transparent/01_topology.png  02_uv.png  03_rig_structure.png  (+ 02_uv_02.png ... pages)
+        <model id>/white/      (same file names: the finished transparent page over #FFFFFF)
+        <model id>/analysis.json           facts measured by the worker + output record
+        <model id>/<armature>/...          only when one file holds several clearly separate rigs
+"""
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+from app import __version__
+from app.models.analysis import load_analysis
+from app.models.options import ComposeOptions
+from app.paths import default_output_dir
+from app.services import safe_unitypackage, safe_zip
+from app.services.blender_runner import CancelToken, WorkerError, cleanup, run_worker
+from app.services.sheets import compose_pages, png_bytes
+
+MODEL_EXT = {".blend": "blend", ".fbx": "fbx", ".glb": "glb", ".gltf": "gltf", ".vrm": "vrm", ".obj": "obj"}
+NOTE_EXT = {
+    ".vroid": "VRoid Studio のプロジェクトは直接解析できません（VRoid Studio から VRM を書き出してください）",
+    ".zip": "ZIP 内の ZIP は展開しません",
+    ".rar": "RAR は対象外です",
+    ".7z": "7z は対象外です",
+}
+SKIP_DIRS = {"__macosx", ".git", ".svn", "node_modules", "$recycle.bin", "system volume information"}
+OUTPUT_DIR = "MESHNOTE_Output"
+OUT_PAT = re.compile(r"^MESHNOTE_Output(_\d{3})?$|_MESHNOTE(_\d{3})?$|^\..*\.partial-[0-9a-f]+$", re.I)
+MAX_FILES = 50000
+INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+# ----------------------------------------------------------------------------- results
+
+
+@dataclass
+class ModelResult:
+    model_id: str
+    rel: str
+    status: str  # ok | partial | failed | cancelled
+    folder: Optional[Path] = None
+    files: list = field(default_factory=list)
+    error: str = ""
+    notes: list = field(default_factory=list)
+    seconds: float = 0.0
+
+
+@dataclass
+class InputResult:
+    name: str
+    kind: str  # folder | zip | unitypackage | file
+    status: str  # ok | partial | failed | cancelled
+    out_dir: Optional[Path] = None
+    location: str = ""  # sibling | fallback | custom
+    error: str = ""
+    models: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)  # [(rel, reason)]
+
+
+@dataclass
+class BatchResult:
+    inputs: list = field(default_factory=list)
+    cancelled: bool = False
+
+    def counts(self) -> dict:
+        c = {"ok": 0, "partial": 0, "failed": 0, "cancelled": 0}
+        for i in self.inputs:
+            if not i.models and i.status in ("failed", "cancelled"):
+                c[i.status] += 1
+            for m in i.models:
+                c[m.status] = c.get(m.status, 0) + 1
+        return c
+
+
+# ----------------------------------------------------------------------------- helpers
+
+
+def paths_from_argv(argv: list) -> list:
+    """Items Explorer passes when they are dropped on MESHNOTE.exe / a shortcut / "Open with"."""
+    out, seen = [], set()
+    for a in argv:
+        if not a or a.startswith("-"):
+            continue
+        a = a.strip().strip('"')
+        p = Path(a)
+        try:
+            exists = p.exists()
+        except OSError:
+            exists = False
+        if exists:
+            key = os.path.normcase(str(p.resolve()))
+            if key not in seen:
+                seen.add(key)
+                out.append(str(p))
+    return out
+
+
+def safe_name(s: str, fallback: str = "model") -> str:
+    s = INVALID.sub("_", s or "").strip().strip(".")
+    s = re.sub(r"\s+", " ", s)[:80].rstrip(" .")
+    return s or fallback
+
+
+def _writable(d: Path) -> bool:
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        probe = d / f".meshnote_write_test_{uuid.uuid4().hex[:8]}"
+        probe.mkdir()
+        probe.rmdir()
+        return True
+    except OSError:
+        return False
+
+
+def unique_dir(parent: Path, base: str) -> Path:
+    cand = parent / base
+    n = 2
+    while cand.exists():
+        cand = parent / f"{base}_{n:03d}"
+        n += 1
+    return cand
+
+
+def session_dir(input_path: Path, fallback_root: Optional[Path] = None, override_root: Optional[Path] = None):
+    name = safe_name(input_path.name if input_path.is_dir() else input_path.stem, "input")
+    if override_root:
+        root = Path(override_root) / OUTPUT_DIR
+        if _writable(root):
+            return unique_dir(root, name), "custom"
+    root = input_path.parent / OUTPUT_DIR
+    if _writable(root):
+        return unique_dir(root, name), "sibling"
+    fb = Path(fallback_root) if fallback_root else default_output_dir()
+    root = fb / OUTPUT_DIR
+    root.mkdir(parents=True, exist_ok=True)
+    return unique_dir(root, name), "fallback"
+
+
+def sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+UPKG_NOT_EXPANDED = "モデルファイルが別にあるため展開していません（unitypackage 単体をドロップすると解析します）"
+
+
+def find_models(root: Path, exclude: str = "", packages: Optional[list] = None):
+    """All supported model files under root (sorted), plus what was skipped and why.
+
+    .unitypackage files are appended to ``packages`` (rel order) when a list is given,
+    otherwise reported as skipped."""
+    pats = [p.strip() for p in (exclude or "").split(",") if p.strip()]
+    models, skipped = [], []
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        rel_dir = Path(dirpath).relative_to(root)
+        keep = []
+        for d in sorted(dirnames):
+            if d.lower() in SKIP_DIRS:
+                continue
+            if OUT_PAT.search(d):
+                skipped.append(((rel_dir / d).as_posix(), "MESHNOTE の出力フォルダ"))
+                continue
+            if os.path.islink(os.path.join(dirpath, d)):
+                skipped.append(((rel_dir / d).as_posix(), "リンク（追跡しません）"))
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+        for fn in sorted(filenames):
+            count += 1
+            if count > MAX_FILES:
+                skipped.append(("…", f"ファイル数が上限（{MAX_FILES}）を超えたため以降を探索していません"))
+                return models, skipped
+            p = Path(dirpath) / fn
+            rel = (rel_dir / fn).as_posix()
+            ext = p.suffix.lower()
+            if pats and any(fnmatch.fnmatch(rel, pt) or fnmatch.fnmatch(fn, pt) for pt in pats):
+                skipped.append((rel, "詳細モードの除外設定"))
+                continue
+            if ext in MODEL_EXT:
+                if os.path.islink(p):
+                    skipped.append((rel, "リンク（追跡しません）"))
+                    continue
+                models.append((p, rel))
+            elif ext == ".unitypackage":
+                if packages is not None and not os.path.islink(p):
+                    packages.append((p, rel))
+                else:
+                    skipped.append((rel, UPKG_NOT_EXPANDED))
+            elif ext in NOTE_EXT:
+                skipped.append((rel, NOTE_EXT[ext]))
+            elif re.search(r"\.blend\d+$", fn, re.I):
+                skipped.append((rel, "Blender の自動バックアップ（.blend1 等）"))
+    return models, skipped
+
+
+def model_ids(rels: list) -> dict:
+    """Stable, collision-free folder names: <stem>_<ext>, prefixed with folders only when needed."""
+    def base(rel, depth):
+        p = Path(rel)
+        parts = list(p.parent.parts)[-depth:] if depth else []
+        return safe_name("_".join(parts + [p.stem + "_" + p.suffix.lower().lstrip(".")]))
+
+    out = {}
+    depth = {r: 0 for r in rels}
+    for _ in range(12):
+        names = {r: base(r, depth[r]) for r in rels}
+        dup = {}
+        for r, n in names.items():
+            dup.setdefault(n.lower(), []).append(r)
+        clash = [rs for rs in dup.values() if len(rs) > 1]
+        if not clash:
+            return names
+        for rs in clash:
+            for r in rs:
+                depth[r] += 1
+        out = names
+    # still clashing (identical paths are impossible, but be safe)
+    seen = {}
+    for r in rels:
+        n = out.get(r) or base(r, 0)
+        k = n.lower()
+        seen[k] = seen.get(k, 0) + 1
+        out[r] = n if seen[k] == 1 else f"{n}_{seen[k]:02d}"
+    return out
+
+
+def redact(text: str, *roots) -> str:
+    """Remove local absolute paths (input root, temp folders, home = user name) from log text."""
+    import tempfile
+    out = text or ""
+    pairs = [(str(r), "<input>") for r in roots if r] + [(tempfile.gettempdir(), "<temp>"), (str(Path.home()), "~")]
+    for src, dst in pairs:
+        for v in {src, src.replace("\\", "\\\\"), src.replace("\\", "/")}:
+            if v:
+                out = re.sub(re.escape(v), lambda m: dst, out, flags=re.I)
+    out = re.sub(r"[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s'\"]+", "~", out)
+    out = re.sub(r"/home/[^/\s'\"]+", "~", out)
+    return out
+
+
+class BatchLog:
+    def __init__(self):
+        self.lines = []
+
+    def __call__(self, msg: str):
+        self.lines.append(time.strftime("%H:%M:%S ") + msg)
+
+    def text(self) -> str:
+        return "\n".join(self.lines) + "\n"
+
+
+# ----------------------------------------------------------------------------- one model
+
+
+def _write_model(dst: Path, pages: list, analysis_raw: dict, meta: dict) -> list:
+    """Write PNGs + analysis.json into dst atomically (temp folder + rename)."""
+    tmp = dst.parent / f".{dst.name}.partial-{uuid.uuid4().hex[:8]}"
+    tmp.mkdir(parents=True)
+    try:
+        names = []
+        for name, im in pages:
+            (tmp / name).parent.mkdir(parents=True, exist_ok=True)  # transparent/ and white/
+            (tmp / name).write_bytes(png_bytes(im))
+            names.append(name)
+        payload = dict(analysis_raw)
+        payload["meshnote"] = dict(meta, outputs=names)
+        (tmp / "analysis.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.rename(tmp, dst)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return names
+
+
+def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, blender: str, opts: ComposeOptions,
+                   cancel: Optional[CancelToken], log: BatchLog, on_stage: Callable[[str], None], label: str) -> ModelResult:
+    t0 = time.time()
+    res = ModelResult(mid, rel, "failed")
+    before = sha256(path)
+
+    def event(ev):
+        if ev.get("type") == "progress":
+            on_stage(ev.get("stage", ""))
+
+    on_stage("load")
+    try:
+        run = run_worker(blender, str(path), str(root), camera=opts.camera, on_event=event, cancel=cancel)
+    except WorkerError as e:
+        res.status = "cancelled" if e.code == "CANCELLED" else "failed"
+        res.error = e.code
+        log(f"  {rel}: {e.code} {redact(e.detail, root)[:200]}".rstrip())
+        return res
+    try:
+        an = load_analysis(run.analysis_path)
+        raw = json.loads(run.analysis_path.read_text(encoding="utf-8"))
+        on_stage("compose")
+        o = ComposeOptions(**opts.to_dict())
+        o.label = label
+        pages, pmeta = compose_pages(an, o, seed_key=f"{rel}|{path.stat().st_size}")
+        on_stage("save")
+        meta = {"version": __version__, "model_id": mid, "source_rel_path": rel, "options": o.normalized().to_dict(),
+                "pages": pmeta["pages"],
+                "measurement": {"triangles": "sum over original polygons of (corners - 2), before modifiers",
+                                "scope": "visible, render-enabled mesh objects with faces; see scope.excluded"}}
+        res.files = _write_model(out_dir / mid, pages, raw, meta)
+        res.folder = out_dir / mid
+        warn = [w for w in an.warnings if w.get("severity") in ("warn", "error")]
+        res.status = "partial" if warn else "ok"
+        res.notes = [w.get("code") for w in warn]
+        log(f"  {rel} -> {mid}/ ({', '.join(res.files)}) status {res.status}"
+            + (f" warnings {res.notes}" if res.notes else ""))
+        for ex in (raw.get("scope") or {}).get("excluded", []):
+            log(f"    excluded object {ex.get('name')}: {ex.get('reason')}")
+        for pg, pv in pmeta["pages"].items():
+            pr = pv.get("protection") or {}
+            if pr.get("applied"):
+                log(f"    {pg}: protection {pr['design']} on_content {pr['on_content']} covered {pr['content_covered']}"
+                    f" opaque {pr.get('opaque_area_of_content')} opaque_over_lines {pr.get('opaque_over_lines')}"
+                    f" tier {pr.get('placement_tier')}"
+                    + (f" tiles {pr['tiles_protected']}/{pr['tiles_with_uv']}" if "tiles_protected" in pr else ""))
+            tl = pv.get("tree") or {}
+            if tl.get("split_reason"):
+                log(f"    {pg}: tree split onto {tl['pages']} pages ({tl['split_reason']})")
+        mg = raw.get("model_groups") or {}
+        log(f"    grouping: {mg.get('decision', 'whole_scene')}"
+            + (f" ambiguous={mg.get('ambiguous_objects')}" if mg.get("ambiguous_objects") else ""))
+        # several clearly separate rigs in one file: also one image set per rig
+        if mg.get("separable"):
+            for g in mg.get("armature_groups", []):
+                if cancel and cancel.cancelled:
+                    break
+                sub = safe_name(g["armature"], "armature")
+                try:
+                    r2 = run_worker(blender, str(path), str(root), scope=g["objects"], camera=opts.camera, cancel=cancel)
+                    an2 = load_analysis(r2.analysis_path)
+                    raw2 = json.loads(r2.analysis_path.read_text(encoding="utf-8"))
+                    o2 = ComposeOptions(**o.to_dict())
+                    o2.label = f"{label or Path(rel).name} · {g['armature']}"
+                    p2, pm2 = compose_pages(an2, o2, seed_key=f"{rel}|{g['armature']}")
+                    names = _write_model(res.folder / sub, p2, raw2,
+                                         dict(meta, group=g["armature"], pages=pm2["pages"]))
+                    res.files += [f"{sub}/{n}" for n in names]
+                    log(f"    group {g['armature']} -> {mid}/{sub}/")
+                    cleanup(r2)
+                except Exception as e:  # keep the whole-scene result
+                    res.status = "partial"
+                    res.notes.append(f"GROUP_FAILED:{g['armature']}")
+                    log(f"    group {g['armature']} failed: {type(e).__name__}")
+    except Exception as e:
+        res.status = "failed"
+        res.error = "COMPOSE_FAILED"
+        log(f"  {rel}: COMPOSE_FAILED {type(e).__name__}: {redact(str(e), root)[:200]}")
+    finally:
+        cleanup(run)
+    if sha256(path) != before:  # never expected: the worker only reads
+        res.notes.append("SOURCE_CHANGED")
+        log(f"  {rel}: WARNING source file changed during processing")
+    res.seconds = round(time.time() - t0, 1)
+    return res
+
+
+# ----------------------------------------------------------------------------- the batch
+
+
+def _expand_nested(pkgs: list, has_models: bool, opts: ComposeOptions, inp: InputResult, log: BatchLog,
+                   temps: list) -> list:
+    """Models from .unitypackage files found inside a folder / ZIP, as (path, rel, root).
+
+    Expanded only when the folder / ZIP has no model files of its own.  A rejected package is
+    recorded as skipped; if every package fails and nothing else is there, the first error
+    becomes the input's error."""
+    out = []
+    if not pkgs:
+        return out
+    if has_models:
+        for _, rel in pkgs:
+            inp.skipped.append((rel, UPKG_NOT_EXPANDED))
+        return out
+    first_err = ""
+    for pp, rel in pkgs:
+        try:
+            ex = safe_unitypackage.extract(pp)
+        except safe_unitypackage.PackageRejected as e:
+            inp.skipped.append((rel, f"unitypackage を展開できませんでした（{e.code}）"))
+            first_err = first_err or e.code
+            continue
+        temps.append(ex.temp)
+        log(f"unitypackage {rel}: {ex.assets} assets, {ex.kept} model/image files extracted")
+        for n_, why in ex.skipped:
+            inp.skipped.append((f"{rel}/{n_}", why))
+        found, skipped = find_models(ex.root, opts.exclude_patterns)
+        inp.skipped += [(f"{rel}/{r_}", why) for r_, why in skipped]
+        out += [(mp_, f"{rel}/{r_}", ex.root) for mp_, r_ in found]
+    if not out and first_err:
+        inp.error = first_err
+    return out
+
+
+def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = None,
+              cancel: Optional[CancelToken] = None, on_progress: Optional[Callable[[dict], None]] = None,
+              fallback_root: Optional[Path] = None, override_root: Optional[Path] = None) -> BatchResult:
+    opts = (options or ComposeOptions()).normalized()
+    result = BatchResult()
+
+    def emit(**kw):
+        if on_progress:
+            try:
+                on_progress(kw)
+            except Exception:
+                pass
+
+    for ii, raw_path in enumerate(paths):
+        p = Path(raw_path)
+        name = p.name
+        sfx = p.suffix.lower()
+        kind = "folder" if p.is_dir() else ("zip" if sfx == ".zip" else ("unitypackage" if sfx == ".unitypackage" else "file"))
+        inp = InputResult(name=name, kind=kind, status="failed")
+        result.inputs.append(inp)
+        log = BatchLog()
+        log(f"MESHNOTE {__version__}  input: {name} ({kind})")
+        emit(phase="scan", input_index=ii, inputs_total=len(paths), input_name=name)
+        if cancel and cancel.cancelled:
+            inp.status = "cancelled"
+            continue
+        temps = []
+        try:
+            if not p.exists():
+                inp.error = "NOT_FOUND"
+                continue
+            if kind == "file" and p.suffix.lower() not in MODEL_EXT:
+                inp.error = "VROID" if p.suffix.lower() == ".vroid" else "UNSUPPORTED_FORMAT"
+                continue
+            if kind == "zip":
+                zip_before = sha256(p)
+                try:
+                    ex = safe_zip.extract(p)
+                except safe_zip.ZipRejected as e:
+                    inp.error = e.code
+                    log(f"ZIP rejected: {e.code}")
+                    continue
+                temps.append(ex.temp)
+                root = ex.root
+                for n_, why in ex.skipped:
+                    inp.skipped.append((n_, why))
+                pkgs = []
+                found, skipped = find_models(root, opts.exclude_patterns, pkgs)
+                models = [(mp_, r_, root) for mp_, r_ in found]
+                inp.skipped += skipped
+                models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
+            elif kind == "folder":
+                root = p
+                pkgs = []
+                found, skipped = find_models(root, opts.exclude_patterns, pkgs)
+                models = [(mp_, r_, root) for mp_, r_ in found]
+                inp.skipped += skipped
+                models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
+            elif kind == "unitypackage":
+                root = p.parent
+                try:
+                    ex = safe_unitypackage.extract(p)
+                except safe_unitypackage.PackageRejected as e:
+                    inp.error = e.code
+                    log(f"unitypackage rejected: {e.code}")
+                    continue
+                temps.append(ex.temp)
+                log(f"unitypackage: {ex.assets} assets, {ex.kept} model/image files extracted")
+                inp.skipped += ex.skipped
+                found, skipped = find_models(ex.root, opts.exclude_patterns)
+                models = [(mp_, r_, ex.root) for mp_, r_ in found]
+                inp.skipped += skipped
+            else:
+                root = p.parent
+                models = [(p, p.name, root)]
+            if not models and inp.error:  # every nested unitypackage was rejected
+                continue
+            if not models:
+                only_vroid = any(r.lower().endswith(".vroid") for r, _ in inp.skipped)
+                inp.error = "VROID" if only_vroid else "NO_MODELS"
+                log(f"no supported model files ({inp.error})")
+                continue
+            out_dir, loc = session_dir(p, fallback_root, override_root)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            inp.out_dir, inp.location = out_dir, loc
+            ids = model_ids([r for _, r, _ in models])
+            names = [Path(r).name for _, r, _ in models]
+            log(f"models found: {len(models)}; skipped entries: {len(inp.skipped)}; output: {loc}")
+            for r_, why in inp.skipped:
+                log(f"  skipped {r_}: {why}")
+            for mi, (mp, rel, mroot) in enumerate(models):
+                if cancel and cancel.cancelled:
+                    inp.models.append(ModelResult(ids[rel], rel, "cancelled"))
+                    continue
+                label = ""
+                if len(models) > 1:
+                    label = rel if names.count(Path(rel).name) > 1 else Path(rel).name
+                emit(phase="model", input_index=ii, inputs_total=len(paths), input_name=name, model_index=mi,
+                     models_total=len(models), model_name=rel, stage="load")
+                mr = _process_model(mp, rel, ids[rel], mroot, out_dir, blender, opts, cancel, log,
+                                    lambda st, mi=mi, rel=rel: emit(phase="model", input_index=ii, inputs_total=len(paths),
+                                                                    input_name=name, model_index=mi, models_total=len(models),
+                                                                    model_name=rel, stage=st), label)
+                inp.models.append(mr)
+                emit(phase="model_done", input_index=ii, model_index=mi, models_total=len(models), model_name=rel,
+                     status=mr.status)
+            st = [m.status for m in inp.models]
+            if all(s == "ok" for s in st):
+                inp.status = "ok"
+            elif any(s in ("ok", "partial") for s in st):
+                inp.status = "partial"
+            elif all(s == "cancelled" for s in st):
+                inp.status = "cancelled"
+            else:
+                inp.status = "failed"
+            if kind == "zip" and sha256(p) != zip_before:
+                log("WARNING: the ZIP changed during processing")
+        finally:
+            for t_ in temps:
+                shutil.rmtree(t_, ignore_errors=True)
+            if inp.error:
+                log(f"input failed: {inp.error}")
+            if inp.out_dir is not None:
+                c = {s: sum(1 for m in inp.models if m.status == s) for s in ("ok", "partial", "failed", "cancelled")}
+                log(f"summary: ok {c['ok']} / partial {c['partial']} / failed {c['failed']} / cancelled {c['cancelled']}")
+                try:
+                    (inp.out_dir / "analysis.log").write_text(log.text(), encoding="utf-8")
+                except OSError:
+                    pass
+    result.cancelled = bool(cancel and cancel.cancelled)
+    return result

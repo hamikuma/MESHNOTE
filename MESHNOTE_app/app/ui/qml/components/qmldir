@@ -1,0 +1,13 @@
+module components
+singleton Theme 1.0 Theme.qml
+MnButton 1.0 MnButton.qml
+MnTextField 1.0 MnTextField.qml
+MnSegmented 1.0 MnSegmented.qml
+MnSwitch 1.0 MnSwitch.qml
+MnSlider 1.0 MnSlider.qml
+MnCheck 1.0 MnCheck.qml
+SectionLabel 1.0 SectionLabel.qml
+Panel 1.0 Panel.qml
+Spinner 1.0 Spinner.qml
+Chip 1.0 Chip.qml
+LogoMark 1.0 LogoMark.qml

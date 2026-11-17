@@ -1,0 +1,3 @@
+module screens
+HomeScreen 1.0 HomeScreen.qml
+DetailPanel 1.0 DetailPanel.qml

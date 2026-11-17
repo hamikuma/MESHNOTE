@@ -1,0 +1,8 @@
+.venv/
+build/
+dist/
+__pycache__/
+*.pyc
+tests/.userdata/
+tests/fixtures/generated/
+.pytest_cache/

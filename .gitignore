@@ -1,0 +1,14 @@
+# E:\MESHNOTE root: only the source is tracked
+/MESHNOTE_Output/
+/Mamehinata*/
+/_old_*/
+/_transfer/
+/_verify_output/
+/MESHNOTE_app/.venv/
+/MESHNOTE_app/build/
+/MESHNOTE_app/dist*/
+/MESHNOTE_app/verify_logs/
+/MESHNOTE_app/.pytest_cache/
+__pycache__/
+*.pyc
+*.unitypackage

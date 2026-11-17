@@ -1,0 +1,1085 @@
+{
+ "schema_version": "1.0",
+ "worker_version": "1.1.0",
+ "status": "ok",
+ "blender": {
+  "version": "5.3.0",
+  "version_tuple": [
+   5,
+   3,
+   0
+  ]
+ },
+ "input": {
+  "file_name": "MESHNOTE_Sample_Mannequin.blend",
+  "rel_path": "MESHNOTE_Sample_Mannequin.blend",
+  "format": "blend",
+  "size_bytes": 185436
+ },
+ "scene": {
+  "name": "Scene",
+  "scene_count": 1
+ },
+ "units": {
+  "system": "METRIC",
+  "scale_length": 1.0,
+  "length_unit": "METERS"
+ },
+ "inventory": [
+  {
+   "name": "Body",
+   "type": "MESH",
+   "collection": "Scene Collection",
+   "visible": true,
+   "hide_render": false,
+   "parent": "Armature",
+   "vertices": 1502,
+   "faces": 1508,
+   "in_scope": true
+  },
+  {
+   "name": "Skirt",
+   "type": "MESH",
+   "collection": "Scene Collection",
+   "visible": true,
+   "hide_render": false,
+   "parent": "Armature",
+   "vertices": 64,
+   "faces": 32,
+   "in_scope": true
+  },
+  {
+   "name": "Hair",
+   "type": "MESH",
+   "collection": "Scene Collection",
+   "visible": true,
+   "hide_render": false,
+   "parent": "Armature",
+   "vertices": 392,
+   "faces": 400,
+   "in_scope": true
+  },
+  {
+   "name": "Armature",
+   "type": "ARMATURE",
+   "collection": "Scene Collection",
+   "visible": true,
+   "hide_render": false,
+   "parent": null,
+   "in_scope": false
+  }
+ ],
+ "scope": {
+  "mode": "auto",
+  "objects": [
+   "Body",
+   "Skirt",
+   "Hair"
+  ],
+  "armatures": [
+   "Armature"
+  ],
+  "excluded": [],
+  "pose": "rest"
+ },
+ "bounds": {
+  "min": [
+   -0.70458,
+   -0.26,
+   0.01
+  ],
+  "max": [
+   0.70458,
+   0.26,
+   1.745
+  ],
+  "size": [
+   1.40916,
+   0.52,
+   1.735
+  ],
+  "unit": "blender_unit"
+ },
+ "mesh": {
+  "objects": [
+   {
+    "name": "Body",
+    "vertices": 1502,
+    "edges": 2984,
+    "faces": 1508,
+    "triangles": 2952,
+    "eval_vertices": 1502,
+    "eval_triangles": 2952,
+    "material_slots": [
+     "Body"
+    ],
+    "uv_maps": [
+     "UVMap"
+    ],
+    "active_render_uv": "UVMap",
+    "modifiers": [
+     "ARMATURE"
+    ],
+    "shape_keys": 0,
+    "vertex_groups": 23,
+    "checks": {
+     "checked": true,
+     "loose_vertices": 0,
+     "loose_edges": 0,
+     "non_manifold_edges": 0,
+     "boundary_edges": 0,
+     "inconsistent_normal_edges": 0,
+     "zero_area_faces": 0,
+     "surface_area_local": 1.6508368193826755
+    }
+   },
+   {
+    "name": "Skirt",
+    "vertices": 64,
+    "edges": 96,
+    "faces": 32,
+    "triangles": 64,
+    "eval_vertices": 64,
+    "eval_triangles": 64,
+    "material_slots": [
+     "Cloth"
+    ],
+    "uv_maps": [
+     "UVMap"
+    ],
+    "active_render_uv": "UVMap",
+    "modifiers": [
+     "ARMATURE"
+    ],
+    "shape_keys": 0,
+    "vertex_groups": 23,
+    "checks": {
+     "checked": true,
+     "loose_vertices": 0,
+     "loose_edges": 0,
+     "non_manifold_edges": 0,
+     "boundary_edges": 64,
+     "inconsistent_normal_edges": 0,
+     "zero_area_faces": 0,
+     "surface_area_local": 0.36674410104751587
+    }
+   },
+   {
+    "name": "Hair",
+    "vertices": 392,
+    "edges": 791,
+    "faces": 400,
+    "triangles": 752,
+    "eval_vertices": 392,
+    "eval_triangles": 752,
+    "material_slots": [
+     "Hair"
+    ],
+    "uv_maps": [
+     "UVMap"
+    ],
+    "active_render_uv": "UVMap",
+    "modifiers": [
+     "ARMATURE"
+    ],
+    "shape_keys": 0,
+    "vertex_groups": 23,
+    "checks": {
+     "checked": true,
+     "loose_vertices": 0,
+     "loose_edges": 0,
+     "non_manifold_edges": 0,
+     "boundary_edges": 30,
+     "inconsistent_normal_edges": 0,
+     "zero_area_faces": 0,
+     "surface_area_local": 0.20937112450337736
+    }
+   }
+  ],
+  "totals": {
+   "objects": 3,
+   "vertices": 1958,
+   "edges": 3871,
+   "faces": 1940,
+   "triangles": 3768,
+   "eval_vertices": 1958,
+   "eval_triangles": 3768
+  },
+  "checks_total": {
+   "loose_vertices": 0,
+   "loose_edges": 0,
+   "non_manifold_edges": 0,
+   "boundary_edges": 94,
+   "inconsistent_normal_edges": 0,
+   "zero_area_faces": 0
+  },
+  "unchecked_objects": 0,
+  "definitions": {
+   "triangles": "sum over original polygons of (corners - 2), before modifiers",
+   "eval_triangles": "loop triangles of the evaluated mesh (modifiers applied, rest pose)"
+  },
+  "face_composition": {
+   "tris": 112,
+   "quads": 1828,
+   "ngons": 0
+  }
+ },
+ "materials": [
+  {
+   "name": "Body",
+   "objects": [
+    "Body"
+   ],
+   "faces": 1508,
+   "images": [
+    "Body_BaseColor"
+   ],
+   "base_image": "Body_BaseColor"
+  },
+  {
+   "name": "Hair",
+   "objects": [
+    "Hair"
+   ],
+   "faces": 400,
+   "images": [
+    "Hair_BaseColor"
+   ],
+   "base_image": "Hair_BaseColor"
+  },
+  {
+   "name": "Cloth",
+   "objects": [
+    "Skirt"
+   ],
+   "faces": 32,
+   "images": [
+    "Cloth_BaseColor"
+   ],
+   "base_image": "Cloth_BaseColor"
+  }
+ ],
+ "textures": [
+  {
+   "name": "Body_BaseColor",
+   "file_name": "Body_BaseColor",
+   "rel_path": null,
+   "location": "packed",
+   "status": "found",
+   "width": 1024,
+   "height": 1024,
+   "is_base_color": true
+  },
+  {
+   "name": "Hair_BaseColor",
+   "file_name": "Hair_BaseColor",
+   "rel_path": null,
+   "location": "packed",
+   "status": "found",
+   "width": 512,
+   "height": 512,
+   "is_base_color": true
+  },
+  {
+   "name": "Cloth_BaseColor",
+   "file_name": "Cloth_BaseColor",
+   "rel_path": null,
+   "location": "packed",
+   "status": "found",
+   "width": 1024,
+   "height": 1024,
+   "is_base_color": true
+  }
+ ],
+ "uv": {
+  "layers": [
+   {
+    "object": "Body",
+    "name": "UVMap",
+    "active_render": true,
+    "finite": true,
+    "loops": 5968,
+    "degenerate_faces": 0,
+    "oob_faces": 0,
+    "udim_tiles": [
+     1001
+    ],
+    "outside_udim_range_faces": 0,
+    "density_extreme_faces": 0
+   },
+   {
+    "object": "Skirt",
+    "name": "UVMap",
+    "active_render": true,
+    "finite": true,
+    "loops": 128,
+    "degenerate_faces": 0,
+    "oob_faces": 0,
+    "udim_tiles": [
+     1001
+    ],
+    "outside_udim_range_faces": 0,
+    "density_extreme_faces": 0
+   },
+   {
+    "object": "Hair",
+    "name": "UVMap",
+    "active_render": true,
+    "finite": true,
+    "loops": 1552,
+    "degenerate_faces": 0,
+    "oob_faces": 0,
+    "udim_tiles": [
+     1001
+    ],
+    "outside_udim_range_faces": 0,
+    "density_extreme_faces": 0
+   }
+  ],
+  "groups": [
+   {
+    "key": "uv_00",
+    "material": "Body",
+    "objects": [
+     "Body"
+    ],
+    "uv_maps": [
+     "UVMap"
+    ],
+    "faces": 1508,
+    "islands": 115,
+    "overlap_ratio": 0.0,
+    "coverage_ratio": 0.2641,
+    "oob_faces": 0,
+    "degenerate_faces": 0,
+    "udim_tiles": [
+     1001
+    ],
+    "file": "geo/uv_00.npz",
+    "base_image": "Body_BaseColor"
+   },
+   {
+    "key": "uv_01",
+    "material": "Hair",
+    "objects": [
+     "Hair"
+    ],
+    "uv_maps": [
+     "UVMap"
+    ],
+    "faces": 400,
+    "islands": 6,
+    "overlap_ratio": 0.0,
+    "coverage_ratio": 0.4207,
+    "oob_faces": 0,
+    "degenerate_faces": 0,
+    "udim_tiles": [
+     1001
+    ],
+    "file": "geo/uv_01.npz",
+    "base_image": "Hair_BaseColor"
+   },
+   {
+    "key": "uv_02",
+    "material": "Cloth",
+    "objects": [
+     "Skirt"
+    ],
+    "uv_maps": [
+     "UVMap"
+    ],
+    "faces": 32,
+    "islands": 4,
+    "overlap_ratio": 0.0,
+    "coverage_ratio": 0.6054,
+    "oob_faces": 0,
+    "degenerate_faces": 0,
+    "udim_tiles": [
+     1001
+    ],
+    "file": "geo/uv_02.npz",
+    "base_image": "Cloth_BaseColor"
+   }
+  ],
+  "uv_map_names": [
+   "UVMap"
+  ],
+  "objects_without_uv": []
+ },
+ "hierarchy": {
+  "nodes": [
+   {
+    "name": "Body",
+    "type": "MESH",
+    "parent": "Armature",
+    "parent_type": "OBJECT",
+    "parent_bone": null,
+    "analysed": true,
+    "triangles": 2952,
+    "vertices": 1502,
+    "skin_armatures": [
+     "Armature"
+    ],
+    "weighted_vertices": 1502,
+    "vertex_groups": 23,
+    "shared_data_users": 1
+   },
+   {
+    "name": "Skirt",
+    "type": "MESH",
+    "parent": "Armature",
+    "parent_type": "OBJECT",
+    "parent_bone": null,
+    "analysed": true,
+    "triangles": 64,
+    "vertices": 64,
+    "skin_armatures": [
+     "Armature"
+    ],
+    "weighted_vertices": 64,
+    "vertex_groups": 23,
+    "shared_data_users": 1
+   },
+   {
+    "name": "Hair",
+    "type": "MESH",
+    "parent": "Armature",
+    "parent_type": "OBJECT",
+    "parent_bone": null,
+    "analysed": true,
+    "triangles": 752,
+    "vertices": 392,
+    "skin_armatures": [
+     "Armature"
+    ],
+    "weighted_vertices": 392,
+    "vertex_groups": 23,
+    "shared_data_users": 1
+   },
+   {
+    "name": "Armature",
+    "type": "ARMATURE",
+    "parent": null,
+    "parent_type": null,
+    "parent_bone": null,
+    "analysed": true,
+    "bones": 23,
+    "deform_bones": 23
+   }
+  ],
+  "relation_note": "parent = object parenting; skin_armatures = Armature modifier targets"
+ },
+ "model_groups": {
+  "armature_groups": [
+   {
+    "armature": "Armature",
+    "objects": [
+     "Body",
+     "Hair",
+     "Skirt"
+    ]
+   }
+  ],
+  "unrigged_objects": [],
+  "ambiguous_objects": [],
+  "separable": false,
+  "decision": "whole_scene"
+ },
+ "views": {
+  "main": {
+   "files": {
+    "clay": "main_clay.png"
+   },
+   "wire_file": "geo/wire_main.npy",
+   "edges_total": 3871,
+   "segments_visible": 1597,
+   "size": [
+    1800,
+    1800
+   ],
+   "ortho_scale": 1.8873504400253296,
+   "view": "three_quarter"
+  },
+  "rig": {
+   "view": "front",
+   "files": {
+    "clay": "rig_clay.png"
+   },
+   "wire_file": "geo/wire_rig.npy",
+   "size": [
+    1400,
+    1800
+   ]
+  }
+ },
+ "view_meta": {
+  "forward_source": "blender_convention_-Y",
+  "projection": "orthographic",
+  "pose": "rest"
+ },
+ "rig": {
+  "armatures": [
+   {
+    "name": "Armature",
+    "bones": 23,
+    "deform_bones": 23,
+    "roots": [
+     "Hips"
+    ],
+    "max_depth": 6,
+    "leaf_bones": 7,
+    "humanoid_like": true,
+    "core_groups": {
+     "hips": 1,
+     "spine": 2,
+     "neck": 1,
+     "head": 1,
+     "shoulder": 2,
+     "upper_arm": 2,
+     "lower_arm": 2,
+     "hand": 2,
+     "upper_leg": 2,
+     "lower_leg": 2,
+     "foot": 2
+    },
+    "core_bones": 19,
+    "secondary_bones": 4,
+    "bone_list": [
+     {
+      "name": "Hips",
+      "parent": null,
+      "deform": true,
+      "class": "hips",
+      "depth": 0,
+      "head_2d": [
+       0.5,
+       0.47542
+      ],
+      "tail_2d": [
+       0.5,
+       0.42347
+      ],
+      "head_3d": [
+       0.0,
+       0.0,
+       0.92
+      ],
+      "connected": false,
+      "humanoid": null
+     },
+     {
+      "name": "Spine",
+      "parent": 0,
+      "deform": true,
+      "class": "spine",
+      "depth": 1,
+      "head_2d": [
+       0.5,
+       0.42347
+      ],
+      "tail_2d": [
+       0.5,
+       0.34037
+      ],
+      "head_3d": [
+       0.0,
+       0.0,
+       1.02
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Chest",
+      "parent": 1,
+      "deform": true,
+      "class": "spine",
+      "depth": 2,
+      "head_2d": [
+       0.5,
+       0.34037
+      ],
+      "tail_2d": [
+       0.5,
+       0.24687
+      ],
+      "head_3d": [
+       0.0,
+       0.0,
+       1.18
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Neck",
+      "parent": 2,
+      "deform": true,
+      "class": "neck",
+      "depth": 3,
+      "head_2d": [
+       0.5,
+       0.24687
+      ],
+      "tail_2d": [
+       0.5,
+       0.19492
+      ],
+      "head_3d": [
+       0.0,
+       0.0,
+       1.36
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Head",
+      "parent": 3,
+      "deform": true,
+      "class": "head",
+      "depth": 4,
+      "head_2d": [
+       0.5,
+       0.19492
+      ],
+      "tail_2d": [
+       0.5,
+       0.05987
+      ],
+      "head_3d": [
+       0.0,
+       0.0,
+       1.46
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Hair_Back",
+      "parent": 4,
+      "deform": true,
+      "class": null,
+      "depth": 5,
+      "head_2d": [
+       0.5,
+       0.08886
+      ],
+      "tail_2d": [
+       0.5,
+       0.19576
+      ],
+      "head_3d": [
+       0.0,
+       0.06,
+       1.66
+      ],
+      "connected": false,
+      "humanoid": null
+     },
+     {
+      "name": "Hair_Back.001",
+      "parent": 5,
+      "deform": true,
+      "class": null,
+      "depth": 6,
+      "head_2d": [
+       0.5,
+       0.19576
+      ],
+      "tail_2d": [
+       0.5,
+       0.28334
+      ],
+      "head_3d": [
+       0.0,
+       0.12,
+       1.45
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Shoulder.L",
+      "parent": 2,
+      "deform": true,
+      "class": "shoulder",
+      "depth": 3,
+      "head_2d": [
+       0.52678,
+       0.26245
+      ],
+      "tail_2d": [
+       0.60712,
+       0.26245
+      ],
+      "head_3d": [
+       0.04,
+       0.0,
+       1.33
+      ],
+      "connected": false,
+      "humanoid": null
+     },
+     {
+      "name": "UpperArm.L",
+      "parent": 7,
+      "deform": true,
+      "class": "upper_arm",
+      "depth": 4,
+      "head_2d": [
+       0.60712,
+       0.26245
+      ],
+      "tail_2d": [
+       0.78118,
+       0.26245
+      ],
+      "head_3d": [
+       0.16,
+       0.0,
+       1.33
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "LowerArm.L",
+      "parent": 8,
+      "deform": true,
+      "class": "lower_arm",
+      "depth": 5,
+      "head_2d": [
+       0.78118,
+       0.26245
+      ],
+      "tail_2d": [
+       0.94185,
+       0.26245
+      ],
+      "head_3d": [
+       0.42,
+       0.0,
+       1.33
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Hand.L",
+      "parent": 9,
+      "deform": true,
+      "class": "hand",
+      "depth": 6,
+      "head_2d": [
+       0.94185,
+       0.26245
+      ],
+      "tail_2d": [
+       1.0088,
+       0.26245
+      ],
+      "head_3d": [
+       0.66,
+       0.0,
+       1.33
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Shoulder.R",
+      "parent": 2,
+      "deform": true,
+      "class": "shoulder",
+      "depth": 3,
+      "head_2d": [
+       0.47322,
+       0.26245
+      ],
+      "tail_2d": [
+       0.39288,
+       0.26245
+      ],
+      "head_3d": [
+       -0.04,
+       0.0,
+       1.33
+      ],
+      "connected": false,
+      "humanoid": null
+     },
+     {
+      "name": "UpperArm.R",
+      "parent": 11,
+      "deform": true,
+      "class": "upper_arm",
+      "depth": 4,
+      "head_2d": [
+       0.39288,
+       0.26245
+      ],
+      "tail_2d": [
+       0.21882,
+       0.26245
+      ],
+      "head_3d": [
+       -0.16,
+       0.0,
+       1.33
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "LowerArm.R",
+      "parent": 12,
+      "deform": true,
+      "class": "lower_arm",
+      "depth": 5,
+      "head_2d": [
+       0.21882,
+       0.26245
+      ],
+      "tail_2d": [
+       0.05815,
+       0.26245
+      ],
+      "head_3d": [
+       -0.42,
+       0.0,
+       1.33
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Hand.R",
+      "parent": 13,
+      "deform": true,
+      "class": "hand",
+      "depth": 6,
+      "head_2d": [
+       0.05815,
+       0.26245
+      ],
+      "tail_2d": [
+       -0.0088,
+       0.26245
+      ],
+      "head_3d": [
+       -0.66,
+       0.0,
+       1.33
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "UpperLeg.L",
+      "parent": 0,
+      "deform": true,
+      "class": "upper_leg",
+      "depth": 1,
+      "head_2d": [
+       0.56695,
+       0.47542
+      ],
+      "tail_2d": [
+       0.56695,
+       0.69358
+      ],
+      "head_3d": [
+       0.1,
+       0.0,
+       0.92
+      ],
+      "connected": false,
+      "humanoid": null
+     },
+     {
+      "name": "LowerLeg.L",
+      "parent": 15,
+      "deform": true,
+      "class": "lower_leg",
+      "depth": 2,
+      "head_2d": [
+       0.56695,
+       0.69358
+      ],
+      "tail_2d": [
+       0.56695,
+       0.91174
+      ],
+      "head_3d": [
+       0.1,
+       0.0,
+       0.5
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Foot.L",
+      "parent": 16,
+      "deform": true,
+      "class": "foot",
+      "depth": 3,
+      "head_2d": [
+       0.56695,
+       0.91174
+      ],
+      "tail_2d": [
+       0.56695,
+       0.94727
+      ],
+      "head_3d": [
+       0.1,
+       0.0,
+       0.08
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "UpperLeg.R",
+      "parent": 0,
+      "deform": true,
+      "class": "upper_leg",
+      "depth": 1,
+      "head_2d": [
+       0.43305,
+       0.47542
+      ],
+      "tail_2d": [
+       0.43305,
+       0.69358
+      ],
+      "head_3d": [
+       -0.1,
+       0.0,
+       0.92
+      ],
+      "connected": false,
+      "humanoid": null
+     },
+     {
+      "name": "LowerLeg.R",
+      "parent": 18,
+      "deform": true,
+      "class": "lower_leg",
+      "depth": 2,
+      "head_2d": [
+       0.43305,
+       0.69358
+      ],
+      "tail_2d": [
+       0.43305,
+       0.91174
+      ],
+      "head_3d": [
+       -0.1,
+       0.0,
+       0.5
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Foot.R",
+      "parent": 19,
+      "deform": true,
+      "class": "foot",
+      "depth": 3,
+      "head_2d": [
+       0.43305,
+       0.91174
+      ],
+      "tail_2d": [
+       0.43305,
+       0.94727
+      ],
+      "head_3d": [
+       -0.1,
+       0.0,
+       0.08
+      ],
+      "connected": true,
+      "humanoid": null
+     },
+     {
+      "name": "Skirt_F",
+      "parent": 0,
+      "deform": true,
+      "class": null,
+      "depth": 1,
+      "head_2d": [
+       0.5,
+       0.44861
+      ],
+      "tail_2d": [
+       0.5,
+       0.55395
+      ],
+      "head_3d": [
+       0.0,
+       -0.12,
+       0.98
+      ],
+      "connected": false,
+      "humanoid": null
+     },
+     {
+      "name": "Skirt_B",
+      "parent": 0,
+      "deform": true,
+      "class": null,
+      "depth": 1,
+      "head_2d": [
+       0.5,
+       0.43989
+      ],
+      "tail_2d": [
+       0.5,
+       0.54233
+      ],
+      "head_3d": [
+       0.0,
+       0.12,
+       0.98
+      ],
+      "connected": false,
+      "humanoid": null
+     }
+    ]
+   }
+  ],
+  "weighted_vertices": 1958,
+  "total_vertices": 1958,
+  "weighted_ratio": 1.0,
+  "vertex_groups_total": 69,
+  "per_object": [
+   {
+    "object": "Body",
+    "weighted_vertices": 1502,
+    "vertices": 1502
+   },
+   {
+    "object": "Skirt",
+    "weighted_vertices": 64,
+    "vertices": 64
+   },
+   {
+    "object": "Hair",
+    "weighted_vertices": 392,
+    "vertices": 392
+   }
+  ],
+  "class_source": "bone_names",
+  "bones_total": 23
+ },
+ "warnings": [],
+ "timings": {
+  "total_sec": 10.06
+ }
+}
