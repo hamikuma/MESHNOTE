@@ -10,10 +10,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields
 
 RESOLUTIONS = (2400, 3000)
-PROTECTIONS = ("image_frame", "prism_line", "cross_lattice", "topology_net", "none")  # フレーム（標準）/ プリズムライン / クロスラティス / トポロジーネット / なし
+PROTECTIONS = ("image_frame", "prism_line", "cross_lattice", "topology_net", "none", "custom_image")  # フレーム（標準）/ プリズムライン / クロスラティス / トポロジーネット / なし
 # (v8: the vector designs "ribbon" / "frame" were retired; old values normalise to "image_frame")
 PROTECTION_LABELS = {"image_frame": "フレーム（標準）", "prism_line": "プリズムライン", "cross_lattice": "クロスラティス",
-                     "topology_net": "トポロジーネット", "none": "なし"}
+                     "topology_net": "トポロジーネット", "none": "なし", "custom_image": "カスタム画像"}
 NO_PROTECTION = "none"  # customise only: images without the protection layer
 CAMERAS = ("auto", "front", "three_quarter")  # camera change => re-analysis
 
@@ -48,6 +48,10 @@ class ComposeOptions:
     label: str = ""  # model identifier, shown when one input holds several models
     camera: str = "auto"
     exclude_patterns: str = ""
+    custom_path: str = ""
+    opacity: int = 100
+    hue_randomize: bool = False
+    hue_strength: str = "medium"
     # pages
     export_topology: bool = True
     export_uv: bool = True
@@ -77,6 +81,13 @@ class ComposeOptions:
             o.resolution = 2400
         o.resolution = o.resolution if o.resolution in RESOLUTIONS else 2400
         o.protection = o.protection if o.protection in PROTECTIONS else "image_frame"
+        try:
+            o.opacity = max(0, min(100, int(o.opacity)))
+        except (TypeError, ValueError):
+            o.opacity = 100
+        o.hue_randomize = _bool(o.hue_randomize, False)
+        if o.hue_strength not in ("weak", "medium", "strong"):
+            o.hue_strength = "medium"
         o.camera = o.camera if o.camera in CAMERAS else "auto"
         o.label = str(o.label or "").strip()
         o.exclude_patterns = str(o.exclude_patterns or "")

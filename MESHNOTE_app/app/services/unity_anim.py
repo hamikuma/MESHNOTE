@@ -122,23 +122,27 @@ def model_names(raw: dict) -> dict:
     """Names of the analysed model that clips may bind to (from the worker's analysis.json)."""
     objects, bones, keys = set(), set(), {}
     scope = raw.get("scope") or {}
+    custom = scope.get("mode") == "custom"
+    def target_name(name):
+        return name if custom else _strip(name)
+
     other = {e.get("name") for e in scope.get("excluded") or [] if e.get("reason") == "user_excluded"}
     for it in raw.get("inventory") or []:  # hidden objects of the same model still exist in Unity
-        if it.get("name") and it.get("name") not in other:
+        if not custom and it.get("name") and it.get("name") not in other:
             objects.add(_strip(it["name"]))
     for n in scope.get("objects") or []:
-        objects.add(_strip(n))
+        objects.add(target_name(n))
     for n in scope.get("armatures") or []:
-        objects.add(_strip(n))
+        objects.add(target_name(n))
     for a in (raw.get("rig") or {}).get("armatures") or []:
         for b in a.get("bone_list") or []:
-            bones.add(_strip(b.get("name", "")))
+            bones.add(target_name(b.get("name", "")))
     for g in (raw.get("shape_keys") or {}).get("objects") or []:
         names = set(g.get("names") or [])
         if g.get("reference"):
             names.add(g["reference"])
         for o in g.get("objects") or [g.get("mesh")]:
-            keys.setdefault(_strip(o or ""), set()).update(names)
+            keys.setdefault(target_name(o or ""), set()).update(names)
     return {"objects": objects, "bones": bones, "keys": keys}
 
 

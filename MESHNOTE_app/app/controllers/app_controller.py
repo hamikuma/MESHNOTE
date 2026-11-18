@@ -11,6 +11,8 @@ cross lattice / topology net, picked from thumbnails), resolution, camera, exclu
 from __future__ import annotations
 
 import threading
+from app.services.protect import load_custom
+from app.services.batch import export_parts
 import time
 from pathlib import Path
 from typing import Optional
@@ -107,6 +109,8 @@ class AppController(QObject):
     _sigBlender = Signal(object)
     _sigSetup = Signal(object)
     _sigProgress = Signal(object)
+    _partsDone = Signal(object)
+    partsChanged = Signal()
     _sigDone = Signal(object)
 
     def __init__(self, images: ImageStore, parent=None):
@@ -119,6 +123,9 @@ class AppController(QObject):
         self._cancel: Optional[CancelToken] = None
         self._progress = {}
         self._results = []
+        self._part_models = []
+        self._part_results = []
+        self._partsDone.connect(self._finish_parts)
         self._counts = {}
         self._queue = []
         self._pending_paths = None
@@ -198,6 +205,8 @@ class AppController(QObject):
     @Property("QVariantMap", notify=optionsChanged)
     def options(self):
         d = self._opts.to_dict()
+        d["custom_url"] = QUrl.fromLocalFile(self._opts.custom_path).toString() if self._opts.custom_path else ""
+        d["custom_name"] = Path(self._opts.custom_path).name
         d["output_dir"] = self._out_override
         d["has_last"] = bool(self._last_paths)
         d["no_pages"] = not self._opts.any_page_enabled()  # customise: every page switched off
@@ -361,6 +370,9 @@ class AppController(QObject):
             self._start(list(self._last_paths))
 
     def _start(self, paths):
+        self._part_models.clear()
+        self._part_results.clear()
+        self.partsChanged.emit()
         self._busy = True
         self._last_paths = list(paths)
         self._cancel = CancelToken()
@@ -442,6 +454,8 @@ class AppController(QObject):
                                 pass
                         if "white" in t:
                             thumbs.append(t)
+                if m.meshes and m.folder and m.status in ("partial", "ok"):
+                    self._part_models.append((Path(self._last_paths[ii]), inp.kind, m))
                 models.append({"id": m.model_id, "rel": m.rel, "status": m.status, "statusLabel": STATUS_LABEL.get(m.status, m.status),
                                "files": saved, "thumbs": thumbs,
                                "error": ERRORS.get(m.error, m.error) if m.error else "",
@@ -453,6 +467,7 @@ class AppController(QObject):
                         "outDir": str(inp.out_dir) if inp.out_dir else "", "location": inp.location,
                         "models": models, "skipped": len(inp.skipped),
                         "skippedList": [f"{r}：{why}" for r, why in inp.skipped[:40]]})
+        self.partsChanged.emit()
         self._results = out
         self._counts = res.counts()
         self.changed.emit()
@@ -464,6 +479,63 @@ class AppController(QObject):
             QTimer.singleShot(0, lambda: self._start(q))
             return
         self.autoFinished.emit(0 if produced and not failed else (1 if produced else 2))
+
+    @Property("QVariantList", notify=partsChanged)
+    def partModels(self):
+        return [dict(label=f"{source.name} / {m.rel}", meshes=m.meshes) for source, _, m in self._part_models]
+
+    @Property("QVariantList", notify=partsChanged)
+    def partResults(self):
+        return self._part_results
+
+    @Slot(int, "QVariantList", bool, str)
+    def exportParts(self, index, names, individual, label):
+        if self._busy or not self._detail or not 0 <= index < len(self._part_models) or not names:
+            return
+        opts = self._effective_options()
+        if not opts.any_page_enabled():
+            return
+        source, kind, model = self._part_models[index]
+        cancel = self._cancel = CancelToken()
+        self._busy = True
+        self._progress = dict(inputIndex=0, inputsTotal=1, inputName=model.rel, modelIndex=0,
+                              modelsTotal=len(names) if individual else 1, modelName="", stageLabel="準備中", done=0)
+        self.changed.emit()
+        blender = self._blender["path"]
+
+        def work():
+            try:
+                results = export_parts(source, kind, model, blender, opts, names, individual, label, cancel,
+                                       self._sigProgress.emit)
+            except Exception as exc:
+                results = [dict(name=model.rel, error=str(exc), folder="", preview="")]
+            self._partsDone.emit(results)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _finish_parts(self, results):
+        cancelled = self._cancel.cancelled
+        self._busy = False
+        self._cancel = None
+        self._part_results.extend(results)
+        self.partsChanged.emit()
+        self.changed.emit()
+        count = sum(bool(r["folder"]) for r in results)
+        self.toast.emit(f"パーツ別出力　成功 {count} 件 / 失敗 {len(results)-count} 件" + ("（中止）" if cancelled else ""))
+        if self._queue:
+            paths, self._queue = self._queue, []
+            self._start(paths)
+
+    @Slot(str)
+    def selectArtwork(self, url):
+        path = QUrl(url).toLocalFile()
+        try:
+            art, _ = load_custom(path)
+        except ValueError as exc:
+            self.toast.emit(str(exc))
+            return
+        self.setOption("custom_path", path)
+        if art.getchannel("A").getextrema()[0] == 255:
+            self.toast.emit("不透明な画像です。必要に応じて不透明度を調整してください")
 
     # ------------------------------------------------------------------ misc
     @Slot(str)

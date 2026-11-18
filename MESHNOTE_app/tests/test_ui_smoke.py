@@ -157,9 +157,9 @@ def test_design_picker_shows_a_thumbnail_per_design(ui):
     from PySide6.QtCore import QUrl
     app, engine, ctrl, win = ui
     designs = ctrl.protectionDesigns
-    assert [d["value"] for d in designs] == ["image_frame", "prism_line", "cross_lattice", "topology_net", "none"]
-    assert [d["label"] for d in designs] == ["フレーム（標準）", "プリズムライン", "クロスラティス", "トポロジーネット", "なし"]
-    for d in designs[:-1]:
+    assert [d["value"] for d in designs] == ["image_frame", "prism_line", "cross_lattice", "topology_net", "none", "custom_image"]
+    assert [d["label"] for d in designs] == ["フレーム（標準）", "プリズムライン", "クロスラティス", "トポロジーネット", "なし", "カスタム画像"]
+    for d in designs[:4]:
         assert Path(QUrl(d["thumb"]).toLocalFile()).is_file()
     assert designs[-1]["thumb"] == ""  # "なし": placeholder text instead of a thumbnail
     ctrl.setDetailMode(True)
@@ -241,3 +241,41 @@ def test_customise_drop_rerun_and_basic_mode(ui, tmp_path):
                                                                       "04_shape_keys_animations.png"]
     assert ctrl.results[0]["models"][0]["files"] == 8
     ctrl.resetOptions()
+
+
+@needs_blender
+def test_parts_from_result_panel(ui, tmp_path, fixtures_dir):
+    import json
+    from pathlib import Path
+    app, engine, ctrl, win = ui
+    ctrl.setDetailMode(True)
+    ctrl.resetOptions()
+    ctrl.setOption("output_dir", str(tmp_path))
+    src = fixtures_dir / "f3_humanoid_rig" / "Mannequin.blend"
+    ctrl.openPaths([str(src)])
+    _wait_done(app, ctrl)
+    app.processEvents()
+    assert _find(win, "partModels").property("currentIndex") == 0
+    export = _find(win, "exportParts")
+    assert not export.property("enabled")
+    _find(win, "selectAllParts").clicked.emit()
+    app.processEvents()
+    assert export.property("enabled")
+    _find(win, "clearPartSelection").clicked.emit()
+    app.processEvents()
+    mesh = _find(win, "partMesh_Body")
+    mesh.toggle()
+    mesh.toggled.emit()
+    app.processEvents()
+    assert export.property("enabled")
+    original = ctrl.results[0]["outDir"]
+    export.clicked.emit()
+    assert ctrl.busy
+    assert pump(app, lambda: not ctrl.busy)
+    assert ctrl.results[0]["outDir"] == original
+    part = ctrl.partResults[0]
+    assert not part["error"]
+    raw = json.loads((Path(part["folder"]) / "analysis.json").read_text("utf8"))
+    assert raw["scope"]["objects"] == ["Body"]
+    ctrl.resetOptions()
+    ctrl.setDetailMode(False)

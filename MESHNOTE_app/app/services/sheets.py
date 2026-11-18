@@ -336,6 +336,15 @@ class Sheet:
                        keep_points=[(self.px(x), self.px(y)) for x, y in self.keep_points],
                        avoid=self.avoid, seed=seed, regions=[self.pbox(r) for r in regions])
         target = self._hide_target(self.pbox(hide or area))
+        if self.opts.protection == "custom_image":
+            art, details = self.custom_art
+            if not content.any():
+                return None, dict(details, design="custom_image", applied=False, reason="図形のない領域")
+            layer, metrics = P.render_image_frame(inp, target, "custom_image", art)
+            metrics.update(details)
+            if self.opts.opacity and not np.any((np.asarray(layer.getchannel("A")) > 0) & (content > 0)):
+                raise ValueError("カスタム画像が図形と重なりません。画像を選び直してください")
+            return layer, metrics
         return P.render(self.opts.protection, inp, self.k, target=target)
 
     def _protect_each_region(self, base: Image.Image, seed: int):
@@ -350,7 +359,7 @@ class Sheet:
                 continue
             lay, m = self._render_protection(r, seed + 7919 * (i + 1), hide=r)
             m = dict(m, tile=i)
-            if lay is None:  # artwork could not be placed (e.g. file missing): still protect with the frame artwork
+            if lay is None and self.opts.protection != "custom_image":  # artwork could not be placed (e.g. file missing): still protect with the frame artwork
                 lay, m2 = self._render_protection_frame(r, seed + 7919 * (i + 1))
                 if lay is not None:
                     m = dict(m2, tile=i, fallback_from=m.get("design"))
@@ -1422,6 +1431,8 @@ def page_rig(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
     for arm in an.armatures:
         rows = bone_rows(arm)
         title = f"ボーン階層 · {arm.name}" if multi else ""
+        if an.raw.get("scope", {}).get("mode") == "custom":
+            title = f"参照アーマチュア · {arm.name}（全ボーン）"
 
         def start(page_title):
             sh = new_sheet("03_rig_structure")
@@ -1863,6 +1874,7 @@ def compose_pages(an: Analysis, opts: ComposeOptions, seed_key: str = ""):
     def new_sheet(kind):
         return Sheet(kind, an, opts)
 
+    custom = P.load_custom(opts.custom_path) if opts.protection == "custom_image" else None
     out, meta = [], {"pages": {}, "min_text_px": 10 ** 9}
     seed = seed_from(seed_key or an.input_file)  # deterministic: same model + page + settings => same motif
     plan = (("export_topology", page_topology), ("export_uv", page_uv), ("export_rig", page_rig),
@@ -1874,7 +1886,10 @@ def compose_pages(an: Analysis, opts: ComposeOptions, seed_key: str = ""):
         if not sheets:
             continue
         for nm, sh in zip(page_names(sheets[0].kind, len(sheets)), sheets):
-            t, w = sh.finalize(seed_from(seed, nm, opts.protection))
+            page_seed = seed_from(seed, nm, opts.protection)
+            if opts.protection == "custom_image":
+                sh.custom_art = P.custom_artwork(opts, page_seed, custom)
+            t, w = sh.finalize(page_seed)
             out.append((f"{TRANSPARENT_DIR}/{nm}.png", t))
             out.append((f"{WHITE_DIR}/{nm}.png", w))
             meta["pages"][nm] = {"protection": sh.protection, "tree": getattr(sh, "tree_layout", None),

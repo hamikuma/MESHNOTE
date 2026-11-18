@@ -26,6 +26,8 @@ or AI-based removal.
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import math
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -33,7 +35,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageCms, ImageOps
 
 
 @dataclass(frozen=True)
@@ -150,20 +152,97 @@ def feather(img: Image.Image, share: float) -> Image.Image:
     return Image.fromarray(a, "RGBA")
 
 
-def render_image_frame(inp: Inputs, target, design: str = DEFAULT_DESIGN):
+def load_custom(path):
+    source = Path(path)
+    formats = {".png": "PNG", ".webp": "WEBP", ".jpg": "JPEG", ".jpeg": "JPEG"}
+    try:
+        with source.open("rb") as stream:
+            data = stream.read(32 * 1024 * 1024 + 1)
+        if len(data) > 32 * 1024 * 1024:
+            raise ValueError("画像は32 MB以下にしてください")
+        with Image.open(io.BytesIO(data), formats=list(set(formats.values()))) as image:
+            if image.format != formats.get(source.suffix.lower()):
+                raise ValueError("拡張子と画像形式が一致しません")
+            if image.width * image.height > 16000000:
+                raise ValueError("画像は1600万画素以下にしてください")
+            oriented = ImageOps.exif_transpose(image)
+            art = oriented.convert("RGBA")
+            profile = image.info.get("icc_profile")
+            if profile:
+                rgb = ImageCms.profileToProfile(oriented.convert("RGB") if oriented.mode != "CMYK" else oriented,
+                                                io.BytesIO(profile), ImageCms.createProfile("sRGB"), outputMode="RGB")
+                rgb.putalpha(art.getchannel("A"))
+                art = rgb
+    except (OSError, Image.DecompressionBombError, ImageCms.PyCMSError) as exc:
+        raise ValueError("カスタム画像を読み込めません。画像を選び直してください") from exc
+    box = art.getchannel("A").getbbox()
+    if not box:
+        raise ValueError("画像が完全に透明です")
+    return art.crop(box), hashlib.sha256(data).hexdigest()
+
+
+def rotate_hue(image, degrees):
+    """Rotate HSV hue in floating point, keeping the original RGB minimum and maximum."""
+    rgb = np.array(image.convert("RGB"))
+    for start in range(0, image.height, 64):
+        rows = rgb[start:start + 64]
+        r, g, b = rows.astype(np.float32).transpose(2, 0, 1)
+        low, high = rows.min(axis=2), rows.max(axis=2)
+        chroma = high - low
+        divisor = np.maximum(chroma, 1)
+        hue = np.where(high == r, (g-b)/divisor,
+                       np.where(high == g, (b-r)/divisor + 2, (r-g)/divisor + 4))
+        hue = (hue + degrees / 60) % 6
+        # HSV hexagon: one channel stays at the maximum and one at the minimum.
+        for channel, phase in enumerate((5, 3, 1)):
+            k = (hue + phase) % 6
+            rows[:, :, channel] = np.rint(high - chroma * np.clip(np.minimum(k, 4-k), 0, 1))
+    return Image.fromarray(rgb)
+
+
+def custom_artwork(options, seed, source=None):
+    art, digest = source or load_custom(options.custom_path)
+    art = art.copy()
+    limit = {"weak": 20, "medium": 60, "strong": 180}[options.hue_strength]
+    angle = float(np.random.default_rng(seed ^ 0xBC13).uniform(-limit, limit)) if options.hue_randomize else 0
+    alpha = art.getchannel("A")
+    if angle:
+        art = rotate_hue(art, angle)
+    art.putalpha(alpha.point([round(i * options.opacity / 100) for i in range(256)]))
+    return art, {"source_name": Path(options.custom_path).name, "source_sha256": digest,
+                 "opacity": options.opacity / 100, "hue_randomize": options.hue_randomize,
+                 "hue_strength": options.hue_strength, "hue_offset_degrees": angle}
+
+
+def render_image_frame(inp: Inputs, target, design: str = DEFAULT_DESIGN, custom=None):
     """Place the supplied artwork (premultiplied resampling: no dark fringes)."""
-    design = design if design in ARTWORKS else DEFAULT_DESIGN
-    spec = ARTWORKS[design]
-    art = artwork(design)
+    spec = ARTWORKS.get(design, Artwork(""))
+    art = custom if custom is not None else artwork(design)
     if art is None:
         return None, {"design": design, "applied": False, "reason": "artwork missing"}
     rotated = bool(spec.rotate and wants_rotation(target, art.size))
     if rotated:
         art = art.transpose(Image.Transpose.ROTATE_90)
-    x0, y0, x1, y1 = image_frame_box(target, art.size)
+    x0, y0, x1, y1 = image_frame_box(target, art.size, max_stretch=1 if custom is not None else FRAME_MAX_STRETCH)
     w, h = max(1, x1 - x0), max(1, y1 - y0)
     scaled = art.convert("RGBa").resize((w, h), Image.LANCZOS).convert("RGBA")
     scaled = feather(scaled, spec.feather)
+    if custom is not None:
+        alpha = np.asarray(scaled.getchannel("A"))
+        visible = alpha > 0
+        if visible.any() and not np.any(visible & (inp.content[y0:y0+h, x0:x0+w] > 0)):
+            # A ring or separated islands may surround an empty centre. Align an actual
+            # visible artwork pixel with a drawn pixel, staying within this figure or UV tile.
+            ys, xs = np.nonzero(inp.content)
+            ay, ax = np.nonzero(visible)
+            left, top, right, bottom = inp.figure_box
+            for i in np.linspace(0, len(xs)-1, min(32, len(xs)), dtype=int):
+                j = len(ax) // 2
+                x = int(np.clip(xs[i] - ax[j], max(0, left), min(inp.size, right) - w))
+                y = int(np.clip(ys[i] - ay[j], max(0, top), min(inp.size, bottom) - h))
+                if x >= 0 and y >= 0 and np.any(visible & (inp.content[y:y+h, x:x+w] > 0)):
+                    x0, y0, x1, y1 = x, y, x+w, y+h
+                    break
     layer = Image.new("RGBA", (inp.size, inp.size), (0, 0, 0, 0))
     layer.alpha_composite(scaled, (max(0, x0), max(0, y0)), (max(0, -x0), max(0, -y0)))
     A = np.asarray(layer.getchannel("A"))

@@ -550,7 +550,7 @@ def _blend_animations(mesh_objs, arm_objs):
     return list(found.values()), unassociated
 
 
-def _gltf_animations(path, mesh_objs, arm_objs):
+def _gltf_animations(path, mesh_objs, arm_objs, strict=False):
     """.glb / .gltf / .vrm: animation names from the file itself; an animation is listed when one of its
     channels targets a node that became an analysed object or bone."""
     try:
@@ -573,6 +573,11 @@ def _gltf_animations(path, mesh_objs, arm_objs):
             names.add(_strip_suffix(o.data.name))
         if o.type == "ARMATURE":
             names |= {_strip_suffix(b.name) for b in o.data.bones}
+    if strict:
+        from collections import Counter
+        node_counts = Counter(n.get("name") for n in nodes)
+        names = {obj.name for obj in list(mesh_objs) + list(arm_objs)}
+        names.update(b.name for arm in arm_objs for b in arm.data.bones)
     found, unassoc = [], []
     for i, a in enumerate(anims):
         nm = a.get("name")
@@ -582,6 +587,11 @@ def _gltf_animations(path, mesh_objs, arm_objs):
         for t in tgt:
             if isinstance(t, int) and 0 <= t < len(nodes):
                 nd = nodes[t]
+                if strict:
+                    name = nd.get("name")
+                    if name and node_counts[name] == 1:
+                        tnames.add(name)
+                    continue
                 tnames.add(_strip_suffix(nd.get("name") or ""))
                 mi = nd.get("mesh")  # morph-target weights: the importer may name the object after the mesh
                 if isinstance(mi, int) and 0 <= mi < len(meshes):
@@ -650,7 +660,7 @@ def _fbx_animations(path, mesh_objs, arm_objs):
     return list(found.values()), unassoc, None
 
 
-def animation_info(fmt, path, mesh_objs, arm_objs):
+def animation_info(fmt, path, mesh_objs, arm_objs, strict=False):
     """Names of the animations stored for the analysed objects.  status:
     ok (measured; names may be empty), not_supported (the format has no animation: OBJ),
     unverified (the file has animations that could not be tied to the analysed objects),
@@ -660,7 +670,7 @@ def animation_info(fmt, path, mesh_objs, arm_objs):
     try:
         note = None
         if fmt in ("gltf", "vrm"):
-            clips, unassoc, note = _gltf_animations(path, mesh_objs, arm_objs)
+            clips, unassoc, note = _gltf_animations(path, mesh_objs, arm_objs, strict)
             if clips is None:
                 return {"status": "error", "names": [], "clips": [], "note": note}
         elif fmt == "fbx":
@@ -1816,7 +1826,9 @@ def run(args):
     if args.scope:
         with open(args.scope, "r", encoding="utf-8") as f:
             sc = json.load(f)
-        req = [n for n in sc.get("objects", []) if n in scene.objects and scene.objects[n].type == "MESH"]
+        req = sc.get("objects")
+        if not isinstance(req, list) or not req or any(n not in auto_objs for n in req) or len(set(req)) != len(req):
+            raise ValueError("選択したメッシュを確認できません。元の入力を再解析してください。")
         if req:
             chosen = req
             scope_mode = "custom"
@@ -1985,7 +1997,7 @@ def run(args):
         result["shape_keys"] = shape_key_info(mesh_objs)
     except Exception as e:
         result["shape_keys"] = {"status": "error", "objects": [], "note": type(e).__name__}
-    result["animations"] = animation_info(fmt, args.input, mesh_objs, arm_objs)
+    result["animations"] = animation_info(fmt, args.input, mesh_objs, arm_objs, strict=scope_mode == "custom")
 
     # UV
     progress("analyze", "UVを解析しています")

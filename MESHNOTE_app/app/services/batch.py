@@ -74,6 +74,9 @@ class ModelResult:
     error: str = ""
     notes: list = field(default_factory=list)
     seconds: float = 0.0
+    meshes: list = field(default_factory=list)
+    digest: str = ""
+    exclude_patterns: str = ""
 
 
 @dataclass
@@ -271,6 +274,31 @@ def model_ids(rels: list) -> dict:
     return out
 
 
+def model_digest(path, root):
+    digest = sha256(path)
+    if path.suffix.lower() != ".gltf":
+        return digest
+    # A glTF can keep positions, weights, UVs and animation channels in separate buffers.
+    from urllib.parse import unquote, urlsplit
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (ValueError, OSError):
+        return digest  # malformed input is reported by the importer
+    combined = hashlib.sha256(digest.encode())
+    buffers = doc.get("buffers", []) if isinstance(doc, dict) else []
+    for buf in buffers if isinstance(buffers, list) else []:
+        uri = buf.get("uri") if isinstance(buf, dict) else None
+        if not isinstance(uri, str) or uri.startswith("data:"):
+            continue
+        parsed = urlsplit(uri)
+        if parsed.scheme or parsed.netloc:
+            continue
+        dependency = (path.parent / unquote(parsed.path)).resolve()
+        if dependency.is_relative_to(root.resolve()) and dependency.is_file():
+            combined.update(sha256(dependency).encode())
+    return combined.hexdigest()
+
+
 def redact(text: str, *roots) -> str:
     """Remove local absolute paths (input root, temp folders, home = user name) from log text."""
     import tempfile
@@ -333,7 +361,7 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
                    clips: Optional[list] = None) -> ModelResult:
     t0 = time.time()
     res = ModelResult(mid, rel, "failed")
-    before = sha256(path)
+    before = model_digest(path, root)
 
     def event(ev):
         if ev.get("type") == "progress":
@@ -349,6 +377,9 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
         return res
     try:
         an, raw = _load_with_clips(run.analysis_path, clips or [], log)
+        res.digest = before
+        res.exclude_patterns = opts.exclude_patterns
+        res.meshes = [i for i in raw.get("inventory", []) if i.get("in_scope") and i["type"] == "MESH"]
         on_stage("compose")
         o = ComposeOptions(**opts.to_dict())
         o.label = label
@@ -358,6 +389,7 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
                 "pages": pmeta["pages"],
                 "measurement": {"triangles": "sum over original polygons of (corners - 2), before modifiers",
                                 "scope": "visible, render-enabled mesh objects with faces; see scope.excluded"}}
+        meta["options"].pop("custom_path", None)
         res.files = _write_model(out_dir / mid, pages, raw, meta)
         res.folder = out_dir / mid
         if not pages:
@@ -389,6 +421,8 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
                 if cancel and cancel.cancelled:
                     break
                 sub = safe_name(g["armature"], "armature")
+                if sub.casefold() == "parts":
+                    sub = unique_dir(res.folder, "parts_armature").name
                 try:
                     r2 = run_worker(blender, str(path), str(root), scope=g["objects"], camera=opts.camera, cancel=cancel)
                     an2, raw2 = _load_with_clips(r2.analysis_path, clips or [], log, "      ")
@@ -406,11 +440,11 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
                     log(f"    group {g['armature']} failed: {type(e).__name__}")
     except Exception as e:
         res.status = "failed"
-        res.error = "COMPOSE_FAILED"
+        res.error = str(e) if isinstance(e, ValueError) else "COMPOSE_FAILED"
         log(f"  {rel}: COMPOSE_FAILED {type(e).__name__}: {redact(str(e), root)[:200]}")
     finally:
         cleanup(run)
-    if sha256(path) != before:  # never expected: the worker only reads
+    if model_digest(path, root) != before:  # never expected: the worker only reads
         res.notes.append("SOURCE_CHANGED")
         log(f"  {rel}: WARNING source file changed during processing")
     res.seconds = round(time.time() - t0, 1)
@@ -476,6 +510,123 @@ def _expand_nested(pkgs: list, has_models: bool, opts: ComposeOptions, inp: Inpu
     return out
 
 
+def _discover(p, opts, inp, log, temps):
+    kind = inp.kind
+    if kind == "zip":
+        try:
+            ex = safe_zip.extract(p)
+        except safe_zip.ZipRejected as e:
+            inp.error = e.code
+            log(f"ZIP rejected: {e.code}")
+            return []
+        temps.append(ex.temp)
+        root = ex.root
+        for n_, why in ex.skipped:
+            inp.skipped.append((n_, why))
+        pkgs = []
+        found, skipped = find_models(root, opts.exclude_patterns, pkgs)
+        models = [(mp_, r_, root) for mp_, r_ in found]
+        inp.skipped += skipped
+        inp.clips += _clips_in(root, "", log)
+        models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
+    elif kind == "folder":
+        root = p
+        pkgs = []
+        found, skipped = find_models(root, opts.exclude_patterns, pkgs)
+        models = [(mp_, r_, root) for mp_, r_ in found]
+        inp.skipped += skipped
+        if found or pkgs:
+            inp.clips += _clips_in(root, "", log)
+        models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
+    elif kind == "unitypackage":
+        root = p.parent
+        try:
+            ex = safe_unitypackage.extract(p)
+        except safe_unitypackage.PackageRejected as e:
+            inp.error = e.code
+            log(f"unitypackage rejected: {e.code}")
+            return []
+        temps.append(ex.temp)
+        log(f"unitypackage: {ex.assets} assets, {ex.kept} model/image/clip files extracted")
+        inp.skipped += ex.skipped
+        inp.clips += _clips_in(ex.root, "", log)
+        found, skipped = find_models(ex.root, opts.exclude_patterns)
+        models = [(mp_, r_, ex.root) for mp_, r_ in found]
+        inp.skipped += skipped
+    else:
+        root = p.parent
+        models = [(p, p.name, root)]
+    return models
+
+
+def export_parts(source, kind, model, blender, opts, names, individual, label, cancel, progress):
+    opts = opts.normalized()
+    allowed = {i["name"] for i in model.meshes}
+    if not names or len(set(names)) != len(names) or not set(names) <= allowed:
+        raise ValueError("選択対象が無効です。元の入力を再解析してください")
+    temps = []
+    log = BatchLog()
+    try:
+        inp = InputResult(source.name, kind, "ok")
+        if not source.exists():
+            raise ValueError("元の入力が見つかりません。作品を再度ドロップしてください")
+        search_opts = ComposeOptions(exclude_patterns=model.exclude_patterns)
+        models = _discover(source, search_opts, inp, log, temps)
+        matches = [(p, root) for p, rel, root in models if rel == model.rel]
+        if len(matches) != 1 or model_digest(*matches[0]) != model.digest:
+            raise ValueError("元モデルが変更されたか見つかりません。再解析してください")
+        path, root = matches[0]
+        groups = [[name] for name in names] if individual else [names]
+        results = []
+        for index, group in enumerate(groups):
+            if cancel.cancelled:
+                break
+            title = group[0] if individual else label.strip() or (group[0] if len(group) == 1 else "選択パーツ")
+            def stage(name):
+                progress(dict(phase="model", model_index=index, models_total=len(groups), model_name=title, stage=name))
+
+            def event(ev):
+                if ev.get("type") == "progress":
+                    stage(ev.get("stage", "analyze"))
+
+            stage("load")
+            run = None
+            try:
+                run = run_worker(blender, str(path), str(root), scope=group, camera=opts.camera, cancel=cancel, on_event=event)
+                an, raw = _load_with_clips(run.analysis_path, inp.clips, log)
+                if set(raw["scope"]["objects"]) != set(group) or model_digest(path, root) != model.digest:
+                    raise ValueError("選択対象が一致しません。再解析してください")
+                stage("compose")
+                opts.label = title
+                pages, meta = compose_pages(an, opts, seed_key=json.dumps([model.rel, sorted(group)], ensure_ascii=False))
+                if cancel.cancelled:
+                    break
+                if not pages:
+                    raise ValueError("選択設定で出力できるページがありません")
+                stage("save")
+                parent = model.folder / "parts"
+                base = safe_name(title, "part")[:max(1, min(80, 209 - len(str(parent))))].rstrip(" .") or "part"
+                if Path(base).is_reserved():
+                    base = "_" + base
+                dst = unique_dir(parent, base)
+                settings = opts.to_dict()
+                settings.pop("custom_path", None)
+                files = _write_model(dst, pages, raw, dict(meta, model_id=model.model_id, source_rel_path=model.rel,
+                                     meshes=group, mode="individual" if individual else "group", part_name=title, options=settings))
+                results.append(dict(name=title, folder=str(dst), preview=(dst / files[0]).as_uri(), error=""))
+            except Exception as exc:
+                if cancel.cancelled:
+                    break
+                results.append(dict(name=title, folder="", preview="", error=str(exc)))
+            finally:
+                if run:
+                    cleanup(run)
+        return results
+    finally:
+        for temp in temps:
+            shutil.rmtree(temp, ignore_errors=True)
+
+
 def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = None,
               cancel: Optional[CancelToken] = None, on_progress: Optional[Callable[[dict], None]] = None,
               fallback_root: Optional[Path] = None, override_root: Optional[Path] = None) -> BatchResult:
@@ -510,51 +661,8 @@ def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = 
             if kind == "file" and p.suffix.lower() not in MODEL_EXT:
                 inp.error = "VROID" if p.suffix.lower() == ".vroid" else "UNSUPPORTED_FORMAT"
                 continue
-            if kind == "zip":
-                zip_before = sha256(p)
-                try:
-                    ex = safe_zip.extract(p)
-                except safe_zip.ZipRejected as e:
-                    inp.error = e.code
-                    log(f"ZIP rejected: {e.code}")
-                    continue
-                temps.append(ex.temp)
-                root = ex.root
-                for n_, why in ex.skipped:
-                    inp.skipped.append((n_, why))
-                pkgs = []
-                found, skipped = find_models(root, opts.exclude_patterns, pkgs)
-                models = [(mp_, r_, root) for mp_, r_ in found]
-                inp.skipped += skipped
-                inp.clips += _clips_in(root, "", log)
-                models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
-            elif kind == "folder":
-                root = p
-                pkgs = []
-                found, skipped = find_models(root, opts.exclude_patterns, pkgs)
-                models = [(mp_, r_, root) for mp_, r_ in found]
-                inp.skipped += skipped
-                if found or pkgs:
-                    inp.clips += _clips_in(root, "", log)
-                models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
-            elif kind == "unitypackage":
-                root = p.parent
-                try:
-                    ex = safe_unitypackage.extract(p)
-                except safe_unitypackage.PackageRejected as e:
-                    inp.error = e.code
-                    log(f"unitypackage rejected: {e.code}")
-                    continue
-                temps.append(ex.temp)
-                log(f"unitypackage: {ex.assets} assets, {ex.kept} model/image/clip files extracted")
-                inp.skipped += ex.skipped
-                inp.clips += _clips_in(ex.root, "", log)
-                found, skipped = find_models(ex.root, opts.exclude_patterns)
-                models = [(mp_, r_, ex.root) for mp_, r_ in found]
-                inp.skipped += skipped
-            else:
-                root = p.parent
-                models = [(p, p.name, root)]
+            zip_before = sha256(p) if kind == "zip" else None
+            models = _discover(p, opts, inp, log, temps)
             if not models and inp.error:  # every nested unitypackage was rejected
                 continue
             if not models:

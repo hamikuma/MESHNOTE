@@ -88,7 +88,7 @@ def run_worker(blender: str, input_path: str, root: str, *, mode: str = "analyze
     out = work / "result"
     out.mkdir(parents=True, exist_ok=True)
     scope_file = None
-    if scope:
+    if scope is not None:
         scope_file = work / "scope.json"
         scope_file.write_text(json.dumps({"objects": scope}, ensure_ascii=False), encoding="utf-8")
     logs = user_data_dir() / "logs"

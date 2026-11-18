@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import "../components"
 
@@ -7,6 +8,14 @@ import "../components"
 // (never persisted; basic mode stays drop-only with every page and element).
 Rectangle {
     id: panel
+    property var selected: []
+    readonly property var currentMeshes: app.partModels[models.currentIndex]?.meshes || []
+    onCurrentMeshesChanged: selected = []
+    FileDialog {
+        id: artworkDialog
+        nameFilters: ["画像 (*.png *.webp *.jpg *.jpeg)"]
+        onAccepted: app.selectArtwork(selectedFile.toString())
+    }
     signal pickOutput()
     signal pickBlender()
     color: Theme.c.surface
@@ -62,6 +71,47 @@ Rectangle {
                 font.pixelSize: 12; color: Theme.c.ink3; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 8
             }
 
+            ColumnLayout {
+                visible: app.partModels.length > 0
+                Layout.fillWidth: true
+                SectionLabel { text: "パーツ別出力" }
+                ComboBox { id: models; objectName: "partModels"; Layout.fillWidth: true; model: app.partModels; textRole: "label" }
+                RowLayout {
+                    MnButton { objectName: "selectAllParts"; text: "すべて選択"; compact: true; onClicked: panel.selected = panel.currentMeshes.map(m => m.name) }
+                    MnButton { objectName: "clearPartSelection"; text: "すべて解除"; compact: true; onClicked: panel.selected = [] }
+                }
+                MnTextField {
+                    id: meshSearch
+                    visible: panel.currentMeshes.length > 8
+                    Layout.fillWidth: true
+                    placeholderText: "メッシュ名・コレクション名を検索"
+                }
+                Repeater {
+                    model: panel.currentMeshes
+                    MnCheck {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        visible: !meshSearch.visible || (modelData.name + " " + modelData.collection).toLowerCase().includes(meshSearch.text.toLowerCase())
+                        objectName: "partMesh_" + modelData.name
+                        text: modelData.name + "  ·  " + modelData.vertices + " 頂点"
+                        checked: panel.selected.includes(modelData.name)
+                        ToolTip.visible: hovered
+                        ToolTip.text: modelData.name
+                        onToggled: panel.selected = checked ? panel.selected.concat([modelData.name]) : panel.selected.filter(n => n !== modelData.name)
+                    }
+                }
+                MnCheck { id: individual; text: "各メッシュを個別に出力" }
+                MnTextField { id: partLabel; visible: !individual.checked; Layout.fillWidth: true; placeholderText: "グループ名（任意）" }
+                Text { text: panel.selected.length + " 件選択 · " + (individual.checked ? panel.selected.length : Math.min(1,panel.selected.length)) + " セットを出力"; color: Theme.c.ink }
+                Text { visible: meshSearch.visible && !!meshSearch.text && panel.selected.length > 0; text: panel.selected.join("、"); wrapMode: Text.WrapAnywhere; Layout.fillWidth: true; color: Theme.c.ink }
+                Text { text: "RIG は選択メッシュが参照するアーマチュアの全ボーンを表示します。"; wrapMode: Text.Wrap; Layout.fillWidth: true; color: Theme.c.ink3 }
+                MnButton {
+                    objectName: "exportParts"
+                    text: "選択したパーツを出力"
+                    enabled: panel.selected.length > 0 && !app.busy && !panel.o.no_pages
+                    onClicked: app.exportParts(models.currentIndex, panel.selected, individual.checked, partLabel.text)
+                }
+            }
             SectionLabel { text: "画像に出力する情報"; Layout.topMargin: 4 }
             PageChecks {
                 page: "export_topology"; title: "01 TOPOLOGY を出力"
@@ -125,6 +175,18 @@ Rectangle {
                 font.pixelSize: 11; color: Theme.c.ink3; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
 
+            ColumnLayout {
+                visible: panel.o.protection === "custom_image"
+                Layout.fillWidth: true
+                MnButton { text: "画像を選択"; onClicked: artworkDialog.open() }
+                Text { text: panel.o.custom_name; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: Theme.c.ink }
+                Image { source: panel.o.custom_url; sourceSize.width: 160; Layout.preferredHeight: 60; Layout.fillWidth: true; fillMode: Image.PreserveAspectFit }
+                Text { text: "不透明度 " + panel.o.opacity + "%"; color: Theme.c.ink }
+                Slider { Layout.fillWidth: true; from: 0; to: 100; stepSize: 1; value: panel.o.opacity; onMoved: app.setOption("opacity", value) }
+                MnCheck { text: "色相をランダムに変更"; checked: panel.o.hue_randomize; onToggled: app.setOption("hue_randomize", checked) }
+                Text { text: "画像の色合いを出力ごとにランダムに変更します。形状や透明度は維持されます。"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.c.ink3 }
+                MnSegmented { visible: panel.o.hue_randomize; options: [{value:"weak",label:"弱"},{value:"medium",label:"中"},{value:"strong",label:"強"}]; value: panel.o.hue_strength; onPicked: v => app.setOption("hue_strength",v) }
+            }
             SectionLabel { text: "解像度"; Layout.topMargin: 12 }
             MnSegmented {
                 Layout.fillWidth: true

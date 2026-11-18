@@ -48,7 +48,7 @@ GridLayout {
                 Text {  // "なし": no artwork to show
                     anchors.centerIn: parent
                     visible: card.modelData.thumb === ""
-                    text: "透かしなし"
+                    text: card.modelData.value === "custom_image" ? "ユーザー画像" : "透かしなし"
                     font.family: Theme.sans
                     font.pixelSize: Theme.fsSmall
                     color: "#8A8F98"
