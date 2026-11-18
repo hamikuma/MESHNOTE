@@ -71,21 +71,45 @@ Rectangle {
                 font.pixelSize: 12; color: Theme.c.ink3; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 8
             }
 
-            MnCheck {
-                objectName: "analyzeOnly"
-                text: "ドロップ時は解析のみ"
-                checked: panel.o.analyze_only
-                onToggled: app.setOption("analyze_only", checked)
-            }
-            Text {
-                visible: panel.o.analyze_only
-                text: "作品をドロップしてメッシュ一覧を取得し、画像にするパーツを選びます。"
-                wrapMode: Text.Wrap; Layout.fillWidth: true; color: Theme.c.ink3
+            SectionLabel { text: "パーツ別出力" }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: instructions.implicitHeight + 32
+                radius: Theme.radiusSmall
+                color: Theme.alpha(Theme.c.accent, analysisDrop.containsDrag ? 0.16 : 0.05)
+                border.color: Theme.c.accent
+                border.width: analysisDrop.containsDrag ? 2 : 1
+                ColumnLayout {
+                    id: instructions
+                    anchors.centerIn: parent
+                    width: parent.width - 28
+                    spacing: 5
+                    Text {
+                        text: "解析する作品をここにドロップ"
+                        Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
+                        color: Theme.c.ink; font.pixelSize: 15; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        text: "メッシュ一覧を取得します。画像にするパーツは解析後に選べます。"
+                        Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
+                        color: Theme.c.ink2; font.pixelSize: 12; wrapMode: Text.Wrap
+                    }
+                }
+                DropArea {
+                    id: analysisDrop
+                    objectName: "partsAnalysisDrop"
+                    anchors.fill: parent
+                    onEntered: (event) => { event.accepted = event.hasUrls }
+                    onDropped: (event) => {
+                        if (!event.hasUrls || !event.urls.length) return
+                        app.analyzeParts(Array.from(event.urls, url => url.toString()))
+                        event.acceptProposedAction()
+                    }
+                }
             }
             ColumnLayout {
                 visible: app.partModels.length > 0
                 Layout.fillWidth: true
-                SectionLabel { text: "パーツ別出力" }
                 ComboBox { id: models; objectName: "partModels"; Layout.fillWidth: true; model: app.partModels; textRole: "label" }
                 RowLayout {
                     MnButton { objectName: "selectAllParts"; text: "すべて選択"; compact: true; onClicked: panel.selected = panel.currentMeshes.map(m => m.name) }

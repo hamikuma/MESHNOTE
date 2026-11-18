@@ -243,6 +243,25 @@ def test_customise_drop_rerun_and_basic_mode(ui, tmp_path):
     ctrl.resetOptions()
 
 
+def _drop_file(win, target, path, start=None):
+    from PySide6.QtCore import QCoreApplication, QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+
+    position = target.mapToScene(QPointF(target.width() / 2, target.height() / 2))
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path))])
+    args = (Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    first = start.mapToScene(QPointF(start.width() / 2, start.height() / 2)) if start else position
+    enter = QDragEnterEvent(first.toPoint(), *args)
+    QCoreApplication.sendEvent(win, enter)
+    assert enter.isAccepted()
+    move = QDragMoveEvent(position.toPoint(), *args)
+    QCoreApplication.sendEvent(win, move)
+    drop = QDropEvent(position, *args)
+    QCoreApplication.sendEvent(win, drop)
+    assert drop.isAccepted()
+
+
 @needs_blender
 @pytest.mark.parametrize("inventory_only", [False, True])
 def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
@@ -253,10 +272,6 @@ def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
     ctrl.resetOptions()
     ctrl.setOption("output_dir", str(tmp_path))
     if inventory_only:
-        switch = _find(win, "analyzeOnly")
-        switch.toggle()
-        switch.toggled.emit()
-        assert ctrl.options["analyze_only"]
         ctrl.setOption("opacity", 42)
     src = fixtures_dir / "f3_humanoid_rig" / "Mannequin.blend"
     if inventory_only:
@@ -267,7 +282,10 @@ def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
         src = archive
         for page in ("export_topology", "export_uv", "export_rig", "export_features"):
             ctrl.setOption(page, False)
-    ctrl.openPaths([str(src)])
+    if inventory_only:
+        _drop_file(win, _find(win, "partsAnalysisDrop"), src)
+    else:
+        ctrl.openPaths([str(src)])
     _wait_done(app, ctrl)
     app.processEvents()
     assert _find(win, "partModels").property("currentIndex") == 0
@@ -310,8 +328,7 @@ def test_delayed_drop_keeps_analysis_only_setting(ui, monkeypatch):
     monkeypatch.setattr(ctrl, "_start", lambda paths, opts, dest: calls.append((paths, opts.analyze_only)))
     monkeypatch.setattr(ctrl, "_blender", {"state": "checking"})
     ctrl.setDetailMode(True)
-    ctrl.setOption("analyze_only", True)
-    ctrl.openPaths(["first.blend"])
+    ctrl.analyzeParts(["first.blend"])
     ctrl.setDetailMode(False)
     ctrl.openPaths(["second.blend"])
     assert not calls
@@ -320,3 +337,20 @@ def test_delayed_drop_keeps_analysis_only_setting(ui, monkeypatch):
     ctrl._start_next()
     assert calls == [(["first.blend"], True), (["second.blend"], False)]
     ctrl.resetOptions()
+
+
+def test_drag_across_customization_panel_uses_final_target(ui, tmp_path, monkeypatch):
+    app, _, ctrl, win = ui
+    ctrl.setDetailMode(True)
+    app.processEvents()
+    dedicated = _find(win, "partsAnalysisDrop")
+    assert dedicated.isVisible()
+    # A point at the centre of the window lies inside the normal output area.
+    normal = win.contentItem()
+    calls = []
+    monkeypatch.setattr(ctrl, "_start", lambda paths, opts, dest: calls.append(opts.analyze_only))
+    monkeypatch.setattr(ctrl, "_blender", {"state": "ok"})
+    _drop_file(win, dedicated, tmp_path / "作品.fbx", start=normal)
+    _drop_file(win, normal, tmp_path / "作品.fbx", start=dedicated)
+    assert calls == [True, False]
+    ctrl.setDetailMode(False)

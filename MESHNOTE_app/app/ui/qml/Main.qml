@@ -66,6 +66,7 @@ ApplicationWindow {
             onPickBlender: blenderDlg.open()
         }
         DetailPanel {
+            id: detail
             visible: app.detailMode
             Layout.preferredWidth: 340; Layout.fillHeight: true
             onPickOutput: outDlg.open()
@@ -73,24 +74,26 @@ ApplicationWindow {
         }
     }
 
-    // whole-window drop target: every dropped item goes into the same batch
+    // Keep the customization panel outside the normal image-generation drop target.
     DropArea {
         id: drop
         anchors.fill: parent
+        anchors.rightMargin: detail.visible ? detail.width : 0
         onDropped: (d) => {
             if (!d.hasUrls || !d.urls.length) return
             var a = []; for (var i = 0; i < d.urls.length; i++) a.push(d.urls[i].toString())
             app.openPaths(a)
+            d.acceptProposedAction()
         }
     }
     Rectangle {
-        anchors.fill: parent
+        anchors.fill: drop
         visible: drop.containsDrag
         color: Theme.alpha(Theme.c.bg, 0.86)
         Rectangle {
             anchors.fill: parent; anchors.margins: 24; radius: 18
             color: "transparent"; border.width: 2; border.color: Theme.c.accent
-            Text { anchors.centerIn: parent; text: app.detailMode && app.options.analyze_only ? "ドロップしてメッシュ一覧を取得" : "ドロップすると全モデルを解析して保存します"; font.pixelSize: 22; color: Theme.c.ink }
+            Text { anchors.centerIn: parent; text: "ドロップすると全モデルを解析して保存します"; font.pixelSize: 22; color: Theme.c.ink }
         }
     }
 

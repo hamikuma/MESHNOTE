@@ -10,8 +10,6 @@ Item {
     signal pickBlender()
     readonly property bool hasResults: app.results.length > 0
 
-    readonly property bool inventoryOnly: app.detailMode && app.options.analyze_only
-
     function statusColor(s) { return s === "ok" ? Theme.c.ok : (s === "partial" ? Theme.c.warn : (s === "cancelled" ? Theme.c.ink3 : Theme.c.danger)) }
 
     Flickable {
@@ -56,6 +54,7 @@ Item {
                         if (!d.hasUrls || !d.urls.length) return
                         var a = []; for (var i = 0; i < d.urls.length; i++) a.push(d.urls[i].toString())
                         app.openPaths(a)
+                        d.acceptProposedAction()
                     }
                 }
 
@@ -65,13 +64,13 @@ Item {
                     spacing: home.hasResults ? 6 : 12
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: dz.containsDrag ? (home.inventoryOnly ? "ドロップしてメッシュ一覧を取得" : "ドロップすると全モデルを解析して保存します")
+                        text: dz.containsDrag ? "ドロップすると全モデルを解析して保存します"
                               : (home.hasResults ? "次の作品をドロップ" : "作品フォルダ・ZIP・unitypackage・モデルファイルをドロップ")
                         font.pixelSize: home.hasResults ? 18 : 24; font.weight: Font.Medium; color: Theme.c.ink
                     }
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: home.inventoryOnly ? "メッシュ一覧を取得したあと、カスタマイズで出力するパーツを選べます" : "含まれる全モデルを解析し、トポロジー・UV・ボーン構造（＋シェイプキー・アニメーション名）のPNGを transparent／white フォルダに自動保存します"
+                        text: "含まれる全モデルを解析し、トポロジー・UV・ボーン構造（＋シェイプキー・アニメーション名）のPNGを transparent／white フォルダに自動保存します"
                         font.pixelSize: 13; color: Theme.c.ink3
                     }
                     Text {

@@ -329,6 +329,14 @@ class AppController(QObject):
 
     @Slot("QVariantList")
     def openPaths(self, items):
+        self._enqueue_paths(items, analyze_only=False)
+
+    @Slot("QVariantList")
+    def analyzeParts(self, items):
+        if self._detail:
+            self._enqueue_paths(items, analyze_only=True)
+
+    def _enqueue_paths(self, items, analyze_only):
         paths = []
         for u in items or []:
             s = str(u)
@@ -338,7 +346,8 @@ class AppController(QObject):
         if not paths:
             return
         opts = self._effective_options()
-        if not opts.analyze_only and not opts.any_page_enabled():
+        opts.analyze_only = analyze_only
+        if not analyze_only and not opts.any_page_enabled():
             self.toast.emit("出力するページがありません。カスタマイズで出力するページを選んでください")
             return
         override = self._output_override()
