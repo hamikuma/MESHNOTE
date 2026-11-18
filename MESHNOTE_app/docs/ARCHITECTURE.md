@@ -6,11 +6,12 @@
 |---|---|
 | 保護デザイン | `options.PROTECTIONS = ("image_frame", "prism_line", "cross_lattice", "topology_net", "none")`。ベクター描画の「シグネチャーリボン」「プリズムフレーム」（`ribbon` / `frame`）は廃止し、`protect.py` から描画・配置探索のコードを削除。旧値は `normalized()` で `image_frame` に戻る |
 | アセット | `app/assets/protection/` に `prism_line.png`・`cross_lattice.png`・`topology_net.png` を追加（ユーザー提供の「プリズムライン」「クロスラティス」「トポロジーネット」。キャンバス全体にあった不透明度 1.2% 以下のほぼ見えないノイズのみ除去・余白を切り詰め。デザインは無変更）。`protect.ARTWORKS` に登録 |
-| 配置 | 4デザインとも `render_image_frame`：対象の実際に描かれた範囲の中心に約70%、縦横比の変更は 1.25 倍まで。線画3種（16:9）は `wants_rotation` で対象の縦横比により近くなる場合だけ 90° 回転し、`feather`（幅・高さの 6%）で端をフェード。フレームは回転・フェードなし |
+| 配置 | 4デザインとも `render_image_frame`：対象の実際に描かれた範囲の中心に既定80%、縦横比の変更は 1.25 倍まで。線画3種（16:9）は `wants_rotation` で対象の縦横比により近くなる場合だけ 90° 回転し、`feather`（幅・高さの 6%）で端をフェード。フレームは回転・フェードなし |
 | 色調 | 4デザインとも `apply_tone`（従来どおり：ランダムな色相・彩度、赤系の窓を除外、シード＝モデル・ページ・UV タイルで決定論的） |
 | なし | `protection="none"`（カスタマイズのみ）：`Sheet.finalize` で保護レイヤーを描かず、`protection.reason = "turned off in customise"` |
 | サムネイル | `app/assets/protection/thumbs/<design>.png`（400×240、透明。`scripts/make_protection_thumbs.py` で再生成）。`AppController.protectionDesigns`（value / label / thumb の file URL）→ QML `components/DesignPicker.qml`（2列のカード、白地にサムネイル、選択中は枠とチェック。「なし」は文字表示） |
 | 出力先 | `paths.app_output_root()`：凍結時は `sys.executable` のフォルダ、ソース実行時は `MESHNOTE_app`、`MESHNOTE_OUTPUT_ROOT` で上書き。`batch.session_dir` の優先順は custom（カスタマイズの出力先）＞ **app（既定）** ＞ sibling（入力の隣）＞ fallback（ピクチャ）。結果画面で sibling / fallback の理由を表示 |
+| 02 UV テクスチャ色 | カスタマイズ「UVの奥にテクスチャの色をつける」（`show_uv_texture`、既定オフ、「既定に戻す」で戻る／「すべて選択」の対象外）。ワーカーは各 UV グループのベースカラー画像（found / relinked のみ・UDIM 除外）をメモリ上のコピーで長辺 1024px に縮小し、sRGB の uint8 RGBA（上端＝V1）として `geo/uv_XX_tex.npz` に保存（`groups[].texture_preview`）。`sheets.paint_uv_texture` が UV 島の塗り（under レイヤー）の範囲だけに敷き、線・斜線・保護レイヤーはその上。透明な画素は従来の淡色の塗り。描いたグループは `Sheet.uv_textured` |
 | 02 UV | 重なり候補の注記行（赤い見本＋「UVの重なり候補（左右で同じUVを使う場合も含む）」）を削除。赤い斜線は従来どおり描き、注記の高さは UV 区画に回す。カスタマイズの項目名は「UVの重なり表示（赤い斜線）」（`show_uv_overlap_note`、OFF で斜線なし） |
 | テスト | `tests/test_output_location.py` を追加。`conftest` の autouse フィクスチャで他のテストは app フォルダなし（＝入力の隣）として従来の判定を検証 |
 
@@ -43,7 +44,7 @@
 
 - 既定の `protection` を `image_frame` に変更（`options.PROTECTIONS = ("image_frame", "ribbon", "frame")`）。詳細モードの選択肢は「フレーム（標準）／シグネチャーリボン／プリズムフレーム」。
 - アセット `app/assets/protection/frame.png`（ユーザー提供の `frame.png` を取り込み。キャンバス全体にあった不透明度 1.5% 以下のほぼ見えないノイズのみ除去し、余白を切り詰めた。デザインは無変更）。PyInstaller は `app/assets` ごと同梱。
-- 配置（`protect.render_image_frame` / `image_frame_box`）：対象＝`Sheet.hide_area`（03：ボーン配置図全体）または `protect_area`（02：2×2 ブロック）または `figures[0]`（01）。その中で実際に描かれている範囲（`Sheet._hide_target`、内容マスク。小さすぎる場合は 2400px 換算 520px 四方を下限）の中心に、幅・高さ約 70%。縦横比の変更は 1.25 倍まで（面積は維持）。プレマルチプライドで縮小（縁に暗いにじみなし）。乱数なし＝決定論的。
+- 配置（`protect.render_image_frame` / `image_frame_box`）：対象＝`Sheet.hide_area`（03：ボーン配置図全体）または `protect_area`（02：2×2 ブロック）または `figures[0]`（01）。その中で実際に描かれている範囲（`Sheet._hide_target`、内容マスク。小さすぎる場合は 2400px 換算 520px 四方を下限）の中心に、幅・高さ既定80%（10〜100%で変更可）。縦横比の変更は 1.25 倍まで（面積は維持）。プレマルチプライドで縮小（縁に暗いにじみなし）。乱数なし＝決定論的。
 - 重なり順：01・02 は「図 → フレーム → 文字」、03 は「淡いシルエット → フレーム → ボーン構造とツリー線 → 文字」（`Sheet.structure_above_motif`）。
 - 指標：`frame_box`、`size_of_target`、`on_content`、`content_covered`、`text_overlap`（03 ではフレームが文字の下を通る画素数。文字は常にフレームより上）。
 

@@ -143,10 +143,19 @@ def test_customize_switch_label_and_checkboxes_are_wired(ui):
     ctrl.selectAllOutputs()
     app.processEvents()
     assert ctrl.options["export_uv"] and ctrl.options["show_material_count"]
+    # UV texture colour: off by default (also after "すべて選択"), wired both ways
+    tex = _find(win, "chk_show_uv_texture")
+    assert tex is not None and tex.property("checked") is False and ctrl.options["show_uv_texture"] is False
+    tex.toggle()
+    tex.toggled.emit()
+    app.processEvents()
+    assert ctrl.options["show_uv_texture"] is True
     ctrl.setOption("show_animations", False)
     ctrl.setOption("protection", "topology_net")
     ctrl.resetOutputs()  # checkboxes back to default, other settings kept
+    app.processEvents()
     assert ctrl.options["show_animations"] is True and ctrl.options["protection"] == "topology_net"
+    assert ctrl.options["show_uv_texture"] is False and tex.property("checked") is False
     ctrl.resetOptions()
     ctrl.setDetailMode(False)
 
@@ -226,7 +235,7 @@ def test_customise_drop_rerun_and_basic_mode(ui, tmp_path):
     # rerun with another setting
     ctrl.setOption("export_uv", True)
     ctrl.setOption("export_features", False)
-    ctrl.rerunLast()
+    _find(win, "customExport").clicked.emit()
     _wait_done(app, ctrl)
     out2 = tmp_path / "MESHNOTE_Output" / "feat_002" / "Features_blend"
     assert sorted(p.name for p in (out2 / "white").glob("*.png")) == ["01_topology.png", "02_uv.png",
@@ -294,7 +303,13 @@ def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
         assert not list(tmp_path.rglob("*.png"))
         ctrl.setOption("export_topology", True)
         app.processEvents()
-    export = _find(win, "exportParts")
+    export = _find(win, "customExport")
+    assert export.property("text") == "この設定でカスタマイズ出力"
+    if not inventory_only:
+        assert export.property("enabled")
+        _find(win, "exportScope").picked.emit(True)
+        app.processEvents()
+    ctrl.setOption("protection_size", 55)
     assert not export.property("enabled")
     _find(win, "selectAllParts").clicked.emit()
     app.processEvents()
@@ -315,6 +330,7 @@ def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
     assert not part["error"]
     raw = json.loads((Path(part["folder"]) / "analysis.json").read_text("utf8"))
     assert raw["scope"]["objects"] == ["Body"]
+    assert raw["meshnote"]["pages"]["01_topology"]["protection"]["requested_size"] == 0.55
     if inventory_only:
         assert raw["meshnote"]["pages"]["01_topology"]["protection"]["opacity"] == 0.42
         assert not list(Path(original).glob("*/white/*.png"))

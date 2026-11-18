@@ -47,6 +47,7 @@ class UVGroup:
     udim_tiles: list
     file: str
     base_image: Optional[str]
+    texture_preview: Optional[str] = None  # geo/<key>_tex.npz: small base-colour copy (UV texture view)
 
 
 @dataclass(frozen=True)
@@ -263,6 +264,7 @@ def parse_analysis(raw: dict, base_dir: Path) -> Analysis:
             faces=int(g["faces"]), islands=_int(g.get("islands")), overlap_ratio=g.get("overlap_ratio"),
             oob_faces=_int(g.get("oob_faces")), degenerate_faces=_int(g.get("degenerate_faces")),
             udim_tiles=list(g.get("udim_tiles", [])), file=g["file"], base_image=g.get("base_image"),
+            texture_preview=g.get("texture_preview"),
         )
         for g in uv.get("groups", [])
     ]

@@ -111,6 +111,7 @@ class AppController(QObject):
     _sigProgress = Signal(object)
     _partsDone = Signal(object)
     partsChanged = Signal()
+    partResultsChanged = Signal()
     _sigDone = Signal(object)
 
     def __init__(self, images: ImageStore, parent=None):
@@ -129,6 +130,7 @@ class AppController(QObject):
         self._counts = {}
         self._queue = []
         self._last_paths = []
+        self._inventory_input = False
         self._detail = False
         self._opts = ComposeOptions()  # detail-mode values; basic mode always uses ComposeOptions()
         self._out_override = ""
@@ -207,7 +209,6 @@ class AppController(QObject):
         d["custom_url"] = QUrl.fromLocalFile(self._opts.custom_path).toString() if self._opts.custom_path else ""
         d["custom_name"] = Path(self._opts.custom_path).name
         d["output_dir"] = self._out_override
-        d["has_last"] = bool(self._last_paths)
         d["no_pages"] = not self._opts.any_page_enabled()  # customise: every page switched off
         return d
 
@@ -245,7 +246,7 @@ class AppController(QObject):
     def resetOutputs(self):
         """Customise: page / element checkboxes back to the defaults (other settings kept)."""
         d = ComposeOptions()
-        for k in OUTPUT_FLAGS:
+        for k in OUTPUT_FLAGS + ("show_uv_texture",):
             setattr(self._opts, k, getattr(d, k))
         self.optionsChanged.emit()
 
@@ -388,9 +389,11 @@ class AppController(QObject):
     def _start(self, paths, opts, override):
         self._part_models.clear()
         self._part_results.clear()
-        self.partsChanged.emit()
-        self._busy = True
+        self._inventory_input = opts.analyze_only
         self._last_paths = list(paths)
+        self.partsChanged.emit()
+        self.partResultsChanged.emit()
+        self._busy = True
         self._cancel = CancelToken()
         self._run_id += 1
         self._progress = {"inputIndex": 0, "inputsTotal": len(paths), "inputName": Path(paths[0]).name, "modelIndex": 0,
@@ -502,12 +505,28 @@ class AppController(QObject):
     def partModels(self):
         return [dict(label=f"{source.name} / {m.rel}", meshes=m.meshes) for source, _, m in self._part_models]
 
-    @Property("QVariantList", notify=partsChanged)
+    @Property(bool, notify=partsChanged)
+    def inventoryInput(self):
+        return self._inventory_input
+
+    @Property("QStringList", notify=partsChanged)
+    def inputNames(self):
+        return [Path(path).name for path in self._last_paths]
+
+    @Property("QVariantList", notify=partResultsChanged)
     def partResults(self):
         return self._part_results
 
-    @Slot(int, "QVariantList", bool, str)
-    def exportParts(self, index, names, individual, label):
+    @Slot(bool, int, "QVariantList", bool, str)
+    def exportCustomized(self, parts, index, names, individual, label):
+        if self._busy or not self._detail:
+            return
+        if not parts:
+            self.rerunLast()
+            return
+        self._export_parts(index, names, individual, label)
+
+    def _export_parts(self, index, names, individual, label):
         if self._busy or not self._detail or not 0 <= index < len(self._part_models) or not names:
             return
         opts = self._effective_options()
@@ -535,7 +554,7 @@ class AppController(QObject):
         self._busy = False
         self._cancel = None
         self._part_results.extend(results)
-        self.partsChanged.emit()
+        self.partResultsChanged.emit()
         self.changed.emit()
         count = sum(bool(r["folder"]) for r in results)
         self.toast.emit(f"パーツ別出力　成功 {count} 件 / 失敗 {len(results)-count} 件" + ("（中止）" if cancelled else ""))

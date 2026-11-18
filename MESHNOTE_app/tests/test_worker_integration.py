@@ -6,10 +6,12 @@ import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from app.models import ComposeOptions, load_analysis
 from app.services.blender_runner import CancelToken, WorkerError, run_worker
+from app.services import sheets
 from app.services.sheets import compose_all
 from conftest import needs_blender
 
@@ -73,6 +75,15 @@ def test_prop_without_rig_has_no_skeleton(blender, fixtures_dir):
     assert a.textures and a.textures[0].status == "found" and a.textures[0].width == 512
     pages = compose_all(a, ComposeOptions())
     assert sorted(names(pages)) == ["transparent/01_topology.png", "transparent/02_uv.png", "transparent/03_rig_structure.png", "white/01_topology.png", "white/02_uv.png", "white/03_rig_structure.png"]  # 3rd page even without bones
+    # base-colour preview for the optional "UVの奥にテクスチャの色" view (customise)
+    g = a.uv_groups[0]
+    assert g.texture_preview and (a.base_dir / g.texture_preview).exists()
+    with np.load(a.base_dir / g.texture_preview) as z:
+        rgba = z["rgba"]
+    assert rgba.dtype == np.uint8 and rgba.shape == (512, 512, 4)
+    opts = ComposeOptions(show_uv_texture=True).normalized()
+    sh = sheets.page_uv(a, opts, lambda k: sheets.Sheet(k, a, opts))[0]
+    assert sh.uv_textured == [g.material]
 
 
 def test_obj_counts_match_independent_parser(blender, fixtures_dir):

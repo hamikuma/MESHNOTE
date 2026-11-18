@@ -50,6 +50,7 @@ class ComposeOptions:
     exclude_patterns: str = ""
     analyze_only: bool = False
     custom_path: str = ""
+    protection_size: int = 80
     opacity: int = 100
     hue_randomize: bool = False
     hue_strength: str = "medium"
@@ -66,6 +67,7 @@ class ComposeOptions:
     # 02 UV
     show_uv_layout: bool = True
     show_uv_overlap_note: bool = True  # note line + overlap hatching it explains
+    show_uv_texture: bool = False  # customise: base-colour texture inside the UV islands (off = plain fill)
     # 03 RIG
     show_bone_diagram: bool = True
     show_bone_tree: bool = True
@@ -86,8 +88,13 @@ class ComposeOptions:
             o.opacity = max(0, min(100, int(o.opacity)))
         except (TypeError, ValueError):
             o.opacity = 100
+        try:
+            o.protection_size = max(10, min(100, int(o.protection_size)))
+        except (TypeError, ValueError):
+            o.protection_size = 80
         o.analyze_only = _bool(o.analyze_only, False)
         o.hue_randomize = _bool(o.hue_randomize, False)
+        o.show_uv_texture = _bool(o.show_uv_texture, False)
         if o.hue_strength not in ("weak", "medium", "strong"):
             o.hue_strength = "medium"
         o.camera = o.camera if o.camera in CAMERAS else "auto"

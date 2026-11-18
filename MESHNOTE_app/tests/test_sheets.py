@@ -193,7 +193,7 @@ def test_drawing_is_not_weakened_outside_the_motif(monkeypatch):
     """Only the motif changes pixels: lines/UV/bones elsewhere are identical with and without it."""
     an = an_from(raw_sample())
     on = sheets_with_layers(an, ComposeOptions())
-    monkeypatch.setattr(P, "render", lambda design, inp, scale=1.0, target=None, opacity=100: (None, {"design": design, "applied": False}))
+    monkeypatch.setattr(P, "render", lambda design, inp, scale=1.0, target=None, opacity=100, size_share=0.8: (None, {"design": design, "applied": False}))
     off = sheets_with_layers(an, ComposeOptions())
     for (sh, t_on, _), (_, t_off, _) in zip(on, off):
         a, b = np.asarray(t_on, int), np.asarray(t_off, int)
@@ -261,7 +261,7 @@ def test_line_artworks_are_placed_like_the_frame_and_recoloured(layered_line):
                 continue
             x0, y0, x1, y1 = r["frame_box"]
             fw, fh = r["size_of_target"]
-            assert 0.6 <= (fw * fh) ** 0.5 <= 0.72  # ~70 % of the target, like the frame
+            assert 0.6 <= (fw * fh) ** 0.5 <= 0.82  # ~80 % of the target, like the frame
             art = P.artwork(design)
             aw, ah = (art.height, art.width) if r["rotated"] else art.size
             aspect = ((x1 - x0) / (y1 - y0)) / (aw / ah)
@@ -296,7 +296,7 @@ def test_line_artworks_fade_at_their_edges():
     assert P.ARTWORKS["image_frame"].feather == 0 and not P.ARTWORKS["image_frame"].rotate  # frame kept as drawn
 
 
-def test_frame_artwork_is_70_percent_of_the_drawn_structure(layered):
+def test_frame_artwork_is_80_percent_of_the_drawn_structure(layered):
     art = P.frame_art()
     for sh, t, w in layered:
         m = sh.protection
@@ -309,14 +309,14 @@ def test_frame_artwork_is_70_percent_of_the_drawn_structure(layered):
             ys, xs = np.nonzero(A[y0:y1, x0:x1] > 8)
             assert xs.min() <= 3 and xs.max() + 1 >= x1 - x0 - 3  # the whole artwork, not cropped
             fw, fh = r["size_of_target"]
-            assert 0.6 <= (fw * fh) ** 0.5 <= 0.72  # ~70 % of the target (aspect change capped at 1.25x)
+            assert 0.6 <= (fw * fh) ** 0.5 <= 0.82  # ~80 % of the target (aspect change capped at 1.25x)
             aspect = ((x1 - x0) / (y1 - y0)) / (art.width / art.height)
             assert 1 / 1.26 <= aspect <= 1.26
             assert r["on_content"] > 0  # on the drawing
 
 
 def test_frame_box_geometry():
-    assert P.image_frame_box((0, 0, 1000, 1000), (1000, 1000)) == (150, 150, 850, 850)
+    assert P.image_frame_box((0, 0, 1000, 1000), (1000, 1000)) == (100, 100, 900, 900)
     x0, y0, x1, y1 = P.image_frame_box((0, 0, 600, 1800), (1000, 1000))  # very tall target: aspect capped
     assert abs(((x1 - x0) / (y1 - y0)) - 1 / 1.25) < 0.01 and 0 <= x0 and x1 <= 600
 
@@ -560,3 +560,55 @@ def test_builtin_opacity(design):
         layer, meta = P.render(design, inp, opacity=percent)
         assert np.array_equal(np.asarray(layer.getchannel("A")), np.rint(alpha.astype(float) * percent / 100))
         assert meta["opacity"] == percent / 100
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_protection_size_changes_drawn_bounds(custom):
+    size = 400
+    mask = np.full((size, size), 255, np.uint8)
+    inp = P.Inputs(size, (0, 0, size, size), mask, mask, [])
+    widths = []
+    for percent in (10, 80, 100):
+        if custom:
+            art = Image.new("RGBA", (40, 40), (38, 75, 128, 255))
+            layer, metadata = P.render_image_frame(inp, inp.figure_box, "custom_image", art, percent / 100)
+        else:
+            layer, metadata = P.render("image_frame", inp, size_share=percent / 100)
+        left, _, right, _ = layer.getchannel("A").getbbox()
+        widths.append(right - left)
+        assert metadata["requested_size"] == percent / 100
+    assert widths[0] < widths[1] < widths[2] <= size
+
+
+def _uv_page_with_texture(tmp_path, show):
+    import shutil
+    base = tmp_path / "sample"
+    shutil.copytree(SAMPLE, base)
+    raw = raw_sample()
+    g = raw["uv"]["groups"][0]
+    rgba = np.zeros((8, 8, 4), np.uint8)
+    rgba[...] = (20, 200, 40, 255)  # vivid green: not in the default palette
+    np.savez_compressed(base / "geo" / f"{g['key']}_tex.npz", rgba=rgba)
+    g["texture_preview"] = f"geo/{g['key']}_tex.npz"
+    an = parse_analysis(raw, base)
+    opts = ComposeOptions(protection="none", show_uv_texture=show).normalized()
+    sh = sheets.page_uv(an, opts, lambda k: sheets.Sheet(k, an, opts))[0]
+    t, _ = sh.finalize(1)
+    a = np.asarray(t.convert("RGBA"), int)
+    green = (a[..., 1] > 150) & (a[..., 0] < 90) & (a[..., 2] < 110) & (a[..., 3] > 200)
+    return sh, g["material"], int(green.sum())
+
+
+def test_uv_texture_colour_is_optional(tmp_path):
+    assert ComposeOptions().show_uv_texture is False  # basic mode: plain UV fill
+    sh_off, _, off = _uv_page_with_texture(tmp_path / "off", False)
+    sh_on, material, on = _uv_page_with_texture(tmp_path / "on", True)
+    assert off == 0 and not sh_off.uv_textured
+    assert on > 1000 and sh_on.uv_textured == [material]
+
+
+def test_uv_texture_missing_preview_keeps_plain_fill():
+    an = an_from(raw_sample())  # recorded worker output has no texture previews
+    opts = ComposeOptions(show_uv_texture=True).normalized()
+    sh = sheets.page_uv(an, opts, lambda k: sheets.Sheet(k, an, opts))[0]
+    assert sh.uv_textured == []

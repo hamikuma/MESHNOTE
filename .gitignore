@@ -1,9 +1,7 @@
-# E:\MESHNOTE root: only the source is tracked
+# E:\MESHNOTE root: only the source (MESHNOTE_app) and these rule files are tracked
+/release/
+/samples/
 /MESHNOTE_Output/
-/Mamehinata*/
-/_old_*/
-/_transfer/
-/_verify_output/
 /MESHNOTE_app/.venv/
 /MESHNOTE_app/build/
 /MESHNOTE_app/dist*/

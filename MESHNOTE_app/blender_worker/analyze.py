@@ -960,6 +960,46 @@ def material_images(mat):
     return imgs, base
 
 
+UV_TEXTURE_MAX = 1024  # longest side of the base-colour preview used behind the UV layout (customise option)
+
+
+def save_texture_preview(img, path, tex_report, limit=UV_TEXTURE_MAX):
+    """Small sRGB RGBA copy (uint8, top row = v 1) of a base-colour image, for the optional
+    "UVの奥にテクスチャの色" view. Works on an in-memory copy; the original image is untouched.
+    Returns True when written. Never raises (no preview is simply drawn without colour)."""
+    if img is None or img.source not in {"FILE", "GENERATED"}:
+        return False  # UDIM / movie / sequence: no single image to show
+    if (tex_report.get(img.name) or {}).get("status") not in ("found", "relinked"):
+        return False
+    w, h = image_size(img)
+    if not w or not h:
+        return False
+    s = min(1.0, limit / max(w, h))
+    tw, th = max(1, int(round(w * s))), max(1, int(round(h * s)))
+    cp = None
+    try:
+        cp = img.copy()
+        if (tw, th) != (w, h):
+            cp.scale(tw, th)
+        px = np.empty(tw * th * 4, np.float32)
+        cp.pixels.foreach_get(px)
+        px = px.reshape(th, tw, 4)
+        if cp.is_float:  # float buffers are scene-linear: to sRGB for display
+            c = np.clip(px[..., :3], 0.0, 1.0)
+            px[..., :3] = np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+        rgba = (np.clip(px, 0.0, 1.0) * 255 + 0.5).astype(np.uint8)[::-1]
+        np.savez_compressed(path, rgba=rgba)
+        return True
+    except Exception:
+        return False
+    finally:
+        if cp is not None:
+            try:
+                bpy.data.images.remove(cp)
+            except Exception:
+                pass
+
+
 def neutralize_missing_images(tex_report):
     """Workbench draws magenta for missing images: detach them in memory only."""
     missing = {n for n, e in tex_report.items() if e.get("status") in ("missing", "outside_ignored")}
@@ -2073,6 +2113,10 @@ def run(args):
             ovm = np.zeros((1, 1), bool)
         np.savez_compressed(os.path.join(geo_dir, key + ".npz"), tris=tris, bnd=bnd, inn=inn, overlap=np.packbits(ovm, axis=None),
                             overlap_shape=np.array(ovm.shape, np.int32))
+        tex_file = None
+        if m["base_image"] and save_texture_preview(bpy.data.images.get(m["base_image"]),
+                                                    os.path.join(geo_dir, key + "_tex.npz"), tex_report):
+            tex_file = f"geo/{key}_tex.npz"
         groups.append({
             "key": key,
             "material": gname,
@@ -2087,6 +2131,7 @@ def run(args):
             "udim_tiles": sorted(tiles),
             "file": f"geo/{key}.npz",
             "base_image": m["base_image"],
+            "texture_preview": tex_file,
         })
     ov_groups = [g["material"] for g in groups if g["overlap_ratio"] > 0.02]
     if ov_groups:

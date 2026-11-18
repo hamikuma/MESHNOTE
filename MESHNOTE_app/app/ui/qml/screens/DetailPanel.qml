@@ -9,6 +9,11 @@ import "../components"
 Rectangle {
     id: panel
     property var selected: []
+    property bool partsScope: false
+    Connections {
+        target: app
+        function onPartsChanged() { panel.partsScope = app.inventoryInput }
+    }
     readonly property var currentMeshes: app.partModels[models.currentIndex]?.meshes || []
     onCurrentMeshesChanged: selected = []
     FileDialog {
@@ -56,6 +61,7 @@ Rectangle {
 
     Flickable {
         anchors.fill: parent
+        anchors.bottomMargin: outputBar.height
         contentHeight: dcol.implicitHeight + 48
         clip: true
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -67,7 +73,7 @@ Rectangle {
 
             Text { text: "カスタマイズ"; font.pixelSize: 16; font.weight: Font.DemiBold; color: Theme.c.ink }
             Text {
-                text: "ここで変えた内容は、カスタマイズがオンの間のドロップと「直前の入力をこの設定で再出力」だけに使われます。オフにするか再起動すると基本設定（すべてのページ・フレーム（標準）・2400px・MESHNOTE.exe の隣に保存）に戻ります。"
+                text: "ここで変えた内容は、カスタマイズがオンの間のドロップと「この設定でカスタマイズ出力」だけに使われます。オフにするか再起動すると基本設定（すべてのページ・フレーム（標準）・2400px・MESHNOTE.exe の隣に保存）に戻ります。"
                 font.pixelSize: 12; color: Theme.c.ink3; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 8
             }
 
@@ -107,8 +113,16 @@ Rectangle {
                     }
                 }
             }
-            ColumnLayout {
+            MnSegmented {
+                objectName: "exportScope"
                 visible: app.partModels.length > 0
+                Layout.fillWidth: true
+                options: [{value: false, label: "作品全体"}, {value: true, label: "選択パーツ"}]
+                value: panel.partsScope
+                onPicked: v => panel.partsScope = v
+            }
+            ColumnLayout {
+                visible: panel.partsScope && app.partModels.length > 0
                 Layout.fillWidth: true
                 ComboBox { id: models; objectName: "partModels"; Layout.fillWidth: true; model: app.partModels; textRole: "label" }
                 RowLayout {
@@ -140,12 +154,6 @@ Rectangle {
                 Text { text: panel.selected.length + " 件選択 · " + (individual.checked ? panel.selected.length : Math.min(1,panel.selected.length)) + " セットを出力"; color: Theme.c.ink }
                 Text { visible: meshSearch.visible && !!meshSearch.text && panel.selected.length > 0; text: panel.selected.join("、"); wrapMode: Text.WrapAnywhere; Layout.fillWidth: true; color: Theme.c.ink }
                 Text { text: "RIG は選択メッシュが参照するアーマチュアの全ボーンを表示します。"; wrapMode: Text.Wrap; Layout.fillWidth: true; color: Theme.c.ink3 }
-                MnButton {
-                    objectName: "exportParts"
-                    text: "選択したパーツを出力"
-                    enabled: panel.selected.length > 0 && !app.busy && !panel.o.no_pages
-                    onClicked: app.exportParts(models.currentIndex, panel.selected, individual.checked, partLabel.text)
-                }
             }
             SectionLabel { text: "画像に出力する情報"; Layout.topMargin: 4 }
             PageChecks {
@@ -156,7 +164,8 @@ Rectangle {
             }
             PageChecks {
                 page: "export_uv"; title: "02 UV を出力"
-                items: [{key: "show_uv_layout", label: "UV展開"}, {key: "show_uv_overlap_note", label: "UVの重なり表示（赤い斜線）"}]
+                items: [{key: "show_uv_layout", label: "UV展開"}, {key: "show_uv_overlap_note", label: "UVの重なり表示（赤い斜線）"},
+                        {key: "show_uv_texture", label: "UVの奥にテクスチャの色をつける"}]
             }
             PageChecks {
                 page: "export_rig"; title: "03 RIG を出力"
@@ -168,7 +177,7 @@ Rectangle {
                 items: [{key: "show_shape_keys", label: "シェイプキー名"}, {key: "show_animations", label: "アニメーション名"}]
             }
             Text {
-                text: "04 は、モデルにシェイプキーかアニメーションがある場合だけ作成されます。外した要素の場所は、残りの要素が使います。"
+                text: "04 は、モデルにシェイプキーかアニメーションがある場合だけ作成されます。外した要素の場所は、残りの要素が使います。「テクスチャの色」は初期状態ではオフで、ベースカラーのテクスチャが見つからない UV は従来どおり無色で描きます。"
                 font.pixelSize: 11; color: Theme.c.ink3; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
             Rectangle {
@@ -223,6 +232,12 @@ Rectangle {
             ColumnLayout {
                 visible: panel.o.protection !== "none"
                 Layout.fillWidth: true
+                Text { text: "大きさ " + panel.o.protection_size + "%"; color: Theme.c.ink }
+                Slider {
+                    objectName: "protectionSize"; Layout.fillWidth: true
+                    from: 10; to: 100; stepSize: 1; value: panel.o.protection_size
+                    onMoved: app.setOption("protection_size", value)
+                }
                 Text { text: "不透明度 " + panel.o.opacity + "%"; color: Theme.c.ink }
                 Slider { objectName: "protectionOpacity"; Layout.fillWidth: true; from: 0; to: 100; stepSize: 1; value: panel.o.opacity; onMoved: app.setOption("opacity", value) }
             }
@@ -252,21 +267,14 @@ Rectangle {
 
             SectionLabel { text: "出力先"; Layout.topMargin: 12 }
             Text {
-                text: panel.o.output_dir ? panel.o.output_dir + "\\MESHNOTE_Output" : "MESHNOTE.exe の隣（MESHNOTE_Output）"
+                text: panel.partsScope ? "解析したモデルの出力フォルダ内の parts に保存します" : panel.o.output_dir ? panel.o.output_dir + "\\MESHNOTE_Output" : "MESHNOTE.exe の隣（MESHNOTE_Output）"
                 font.pixelSize: 12; color: Theme.c.ink2; wrapMode: Text.WrapAnywhere; Layout.fillWidth: true
             }
             RowLayout {
+                visible: !panel.partsScope
                 spacing: 8
                 MnButton { kind: "secondary"; compact: true; text: "フォルダを指定"; onClicked: panel.pickOutput() }
                 MnButton { kind: "ghost"; compact: true; text: "MESHNOTE.exe の隣に戻す"; visible: panel.o.output_dir !== ""; onClicked: app.setOption("output_dir", "") }
-            }
-
-            SectionLabel { text: "再解析"; Layout.topMargin: 12 }
-            MnButton {
-                kind: "primary"; compact: true
-                text: "直前の入力をこの設定で再出力"
-                enabled: panel.o.has_last && !app.busy
-                onClicked: app.rerunLast()
             }
 
             SectionLabel { text: "解析エンジン"; Layout.topMargin: 12 }
@@ -280,6 +288,31 @@ Rectangle {
                 MnButton { kind: "ghost"; compact: true; text: "ライセンス"; onClicked: app.openLicenses() }
             }
             Text { text: "MESHNOTE " + app.version; font.pixelSize: 11; color: Theme.c.ink3; Layout.topMargin: 6 }
+        }
+    }
+    Rectangle {
+        id: outputBar
+        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+        height: footer.implicitHeight + 20
+        color: Theme.c.surface
+        Rectangle { width: parent.width; height: 1; color: Theme.c.line }
+        ColumnLayout {
+            id: footer
+            anchors.centerIn: parent; width: parent.width - 48
+            Text {
+                Layout.fillWidth: true; elide: Text.ElideMiddle; color: Theme.c.ink2; font.pixelSize: 12
+                text: !app.inputNames.length ? "作品をドロップしてください"
+                    : panel.partsScope ? (models.currentText + " · " + panel.selected.length + " パーツ選択")
+                    : ("作品全体 · " + app.inputNames.join("、"))
+            }
+            MnButton {
+                objectName: "customExport"
+                kind: "primary"; Layout.fillWidth: true
+                text: "この設定でカスタマイズ出力"
+                enabled: !app.busy && !panel.o.no_pages && app.inputNames.length > 0
+                         && (!panel.partsScope || (models.currentIndex >= 0 && panel.selected.length > 0))
+                onClicked: app.exportCustomized(panel.partsScope, models.currentIndex, panel.selected, individual.checked, partLabel.text)
+            }
         }
     }
 }

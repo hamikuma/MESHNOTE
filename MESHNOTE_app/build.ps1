@@ -5,13 +5,14 @@
       powershell -ExecutionPolicy Bypass -File .\build.ps1            # venv + deps + tests + build
       powershell -ExecutionPolicy Bypass -File .\build.ps1 -SkipTests
 
-  Output: dist\MESHNOTE\MESHNOTE.exe   (zip the whole dist\MESHNOTE folder to distribute)
+  Output: E:\MESHNOTE\release\MESHNOTE\MESHNOTE.exe  (..\release, next to MESHNOTE_app; overwritten on every
+          build - including MESHNOTE_Output inside it. Zip the whole release\MESHNOTE folder to distribute)
   Requirements: Python 3.12 x64 (py launcher), internet access for pip on first run.
 #>
 param(
     [switch]$SkipTests,
     [string]$Python = "py -3.12",
-    [string]$DistPath = "dist"
+    [string]$DistPath = "..\release"
 )
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot

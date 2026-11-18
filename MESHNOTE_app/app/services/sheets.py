@@ -148,6 +148,7 @@ class Sheet:
         self.protect_area = None  # design rect the motif must stay in (default: figures[0])
         self.hide_area = None  # design rect of the structure to hide (frame artwork target; default protect_area)
         self.protect_regions: list = []  # design rects the motif should spread over (UV tiles)
+        self.uv_textured: list = []  # UV groups drawn with their texture colour (customise)
         self.dim_under_text = False  # background drawing (03) is lightened right under the text
         self.structure_above_motif = False  # 03: bones / tree lines are drawn over the protection motif
 
@@ -340,12 +341,12 @@ class Sheet:
             art, details = self.custom_art
             if not content.any():
                 return None, dict(details, design="custom_image", applied=False, reason="図形のない領域")
-            layer, metrics = P.render_image_frame(inp, target, "custom_image", art)
+            layer, metrics = P.render_image_frame(inp, target, "custom_image", art, size_share=self.opts.protection_size / 100)
             metrics.update(details)
             if self.opts.opacity and not np.any((np.asarray(layer.getchannel("A")) > 0) & (content > 0)):
                 raise ValueError("カスタム画像が図形と重なりません。画像を選び直してください")
             return layer, metrics
-        return P.render(self.opts.protection, inp, self.k, target=target, opacity=self.opts.opacity)
+        return P.render(self.opts.protection, inp, self.k, target=target, opacity=self.opts.opacity, size_share=self.opts.protection_size / 100)
 
     def _protect_each_region(self, base: Image.Image, seed: int):
         """UV pages with several layouts: every tile gets its own motif, sized to the UV drawn in
@@ -392,7 +393,7 @@ class Sheet:
         content[max(0, fb[1]):fb[3], max(0, fb[0]):fb[2]] = self.mask[max(0, fb[1]):fb[3], max(0, fb[0]):fb[2]]
         inp = P.Inputs(size=self.res, figure_box=fb, content=content, lines=np.asarray(self.lines.getchannel("A")),
                        forbidden=list(self.text_boxes), seed=seed)
-        return P.render("image_frame", inp, self.k, target=self._hide_target(fb), opacity=self.opts.opacity)
+        return P.render("image_frame", inp, self.k, target=self._hide_target(fb), opacity=self.opts.opacity, size_share=self.opts.protection_size / 100)
 
     # -- final assembly: transparent master, white = master over #FFFFFF
     def finalize(self, seed: int):
@@ -1062,7 +1063,34 @@ def uv_caption(sh: Sheet, an: Analysis, g, x, y, w, draw=True) -> float:
     return h + 18
 
 
-def draw_uv_tile(sh: Sheet, an: Analysis, group, tile: Rect, show_overlap: bool = True) -> bool:
+def uv_texture_preview(an: Analysis, group) -> Optional[Image.Image]:
+    """The base-colour preview the worker saved for this UV group (RGBA, top row = v 1), or None."""
+    f = getattr(group, "texture_preview", None)
+    if not f:
+        return None
+    p = an.base_dir / f
+    try:
+        rgba = load_npz(p)["rgba"]
+        if rgba.ndim != 3 or rgba.shape[2] != 4 or rgba.dtype != np.uint8 or not rgba.size:
+            return None
+        return Image.fromarray(rgba, "RGBA")
+    except Exception:
+        return None
+
+
+def paint_uv_texture(sh: Sheet, tex: Image.Image, coverage: Image.Image, pos) -> None:
+    """Customise "UVの奥にテクスチャの色": the texture colour, clipped to the UV islands (coverage =
+    the island fill drawn into the under layer), below the UV lines. Transparent texels keep the plain fill."""
+    pw, ph = coverage.size
+    under = Image.new("RGBA", (pw, ph), (*UVFILL, 255))
+    under.alpha_composite(tex.resize((pw, ph), Image.LANCZOS))
+    a = np.asarray(coverage.getchannel("A"), np.float32)
+    a = np.clip(a * (255.0 / 170.0), 0, 255).astype(np.uint8)  # island fill is drawn at alpha 170
+    under.putalpha(Image.fromarray(a))
+    sh.under.alpha_composite(under, pos)
+
+
+def draw_uv_tile(sh: Sheet, an: Analysis, group, tile: Rect, show_overlap: bool = True, show_texture: bool = False) -> bool:
     p = an.base_dir / group.file
     sh.figures.append(tile)
     if not p.exists():
@@ -1088,6 +1116,10 @@ def draw_uv_tile(sh: Sheet, an: Analysis, group, tile: Rect, show_overlap: bool 
 
     small, pos = sh.vector("under", tile, fill)
     sh.add_mask(small, pos)
+    tex = uv_texture_preview(an, group) if show_texture and du == 0 and dv == 0 else None
+    if tex is not None:
+        paint_uv_texture(sh, tex, small, pos)
+        sh.uv_textured.append(group.material)
 
     def grid(d, X, Y, W):
         for i in range(1, 4):
@@ -1192,13 +1224,14 @@ def page_uv(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
         cells = uv_grid(sh, an, page, top, BOTTOM)
         for g, tile, cy in cells:
             uv_caption(sh, an, g, tile.x, cy, tile.w)
-            draw_uv_tile(sh, an, g, tile, show_ov)
+            draw_uv_tile(sh, an, g, tile, show_ov, opts.show_uv_texture)
         # protection: one motif per tile (Sheet._protect_each_region), so no UV layout is left bare
         xs = [t.x for _, t, _ in cells] + [t.r for _, t, _ in cells]
         ys = [t.y for _, t, _ in cells] + [t.b for _, t, _ in cells]
         sh.protect_area = Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
         sh.protect_regions = [t for _, t, _ in cells]
-        sh.uv_layout = {"groups": [g.material for g, _, _ in cells], "tile_px_at_2400": round(cells[0][1].w)}
+        sh.uv_layout = {"groups": [g.material for g, _, _ in cells], "tile_px_at_2400": round(cells[0][1].w),
+                        "texture_colour": list(sh.uv_textured)}
         sheets.append(sh)
     if an.objects_without_uv:
         sheets[-1].notes.append("objects_without_uv")

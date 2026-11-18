@@ -7,6 +7,7 @@ import "../components"
 Item {
     id: home
     signal pickFolder()
+    signal customizeParts()
     signal pickBlender()
     readonly property bool hasResults: app.results.length > 0
 
@@ -196,7 +197,7 @@ Item {
                 Text { text: "どちらも保存済みです（表示の切り替えのみ）"; font.pixelSize: 12; color: Theme.c.ink3 }
             }
 
-            MnButton { visible: app.partModels.length > 0 && !app.detailMode && !app.busy; text: "パーツ別出力"; onClicked: app.setDetailMode(true) }
+            MnButton { visible: app.partModels.length > 0 && !app.detailMode && !app.busy; text: "パーツ別出力"; onClicked: home.customizeParts() }
             Text {
                 visible: app.partResults.length > 0
                 text: "パーツ別出力 · 成功 " + app.partResults.filter(r => !!r.folder).length + " 件"

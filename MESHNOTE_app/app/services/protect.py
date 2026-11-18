@@ -8,7 +8,7 @@ Designs (all supplied artwork in app/assets/protection; no text, logo, name or e
 * ``topology_net``  - トポロジーネット: a flowing triangulated net with translucent facets (topology_net.png).
 
 Placement (every design): the artwork is centred on the structure the page shows (the wireframe figure /
-each UV layout / the bone layout) and scaled to ~70 % of that area's width and height; its aspect ratio
+each UV layout / the bone layout) and scaled to ~80 % of that area's width and height; its aspect ratio
 changes by at most 1.25x (area kept), and it never leaves the target. The wide line artworks (16:9) may be
 turned by 90 degrees when that fits the target better (tall figures), and their edges are feathered so
 strokes that run off the artwork's canvas fade out instead of ending in a hard cut on the drawing.
@@ -53,7 +53,7 @@ ARTWORKS = {
 }
 DESIGNS = tuple(ARTWORKS)
 DEFAULT_DESIGN = "image_frame"
-FRAME_SIZE = 0.70  # share of the target's width and height
+FRAME_SIZE = 0.80  # share of the target's width and height
 FRAME_MAX_STRETCH = 1.25  # largest change of the artwork's aspect ratio
 Q = 4  # scoring raster: 1/4 of the output resolution
 
@@ -214,7 +214,7 @@ def custom_artwork(options, seed, source=None):
                  "hue_strength": options.hue_strength, "hue_offset_degrees": angle}
 
 
-def render_image_frame(inp: Inputs, target, design: str = DEFAULT_DESIGN, custom=None):
+def render_image_frame(inp: Inputs, target, design: str = DEFAULT_DESIGN, custom=None, size_share=FRAME_SIZE):
     """Place the supplied artwork (premultiplied resampling: no dark fringes)."""
     spec = ARTWORKS.get(design, Artwork(""))
     art = custom if custom is not None else artwork(design)
@@ -226,7 +226,7 @@ def render_image_frame(inp: Inputs, target, design: str = DEFAULT_DESIGN, custom
     rotated = bool(spec.rotate and wants_rotation(target, art.size))
     if rotated:
         art = art.transpose(Image.Transpose.ROTATE_90)
-    x0, y0, x1, y1 = image_frame_box(target, art.size, max_stretch=1 if custom is not None else FRAME_MAX_STRETCH)
+    x0, y0, x1, y1 = image_frame_box(target, art.size, size_share=size_share, max_stretch=1 if custom is not None else FRAME_MAX_STRETCH)
     w, h = max(1, x1 - x0), max(1, y1 - y0)
     scaled = art.convert("RGBa").resize((w, h), Image.LANCZOS).convert("RGBA")
     scaled = feather(scaled, spec.feather)
@@ -255,7 +255,7 @@ def render_image_frame(inp: Inputs, target, design: str = DEFAULT_DESIGN, custom
     C = small["content"]
     tw, th = target[2] - target[0], target[3] - target[1]
     m = {"design": design, "applied": True, "frame_box": [x0, y0, x1, y1], "rotated": rotated,
-         "size_of_target": [round(w / max(1, tw), 3), round(h / max(1, th), 3)],
+         "requested_size": size_share, "size_of_target": [round(w / max(1, tw), 3), round(h / max(1, th), 3)],
          "on_content": round(float((B & C).sum() / max(1, B.sum())), 3),
          "content_covered": round(float((B & C).sum() / max(1, C.sum())), 3),
          "text_overlap": int((B & small["text"]).sum()),
@@ -350,11 +350,11 @@ def apply_tone(layer: Image.Image, seed: int):
         "applied": True, "hue_centre": round(c, 1), "hue_scale": round(k, 3), "saturation": round(sat, 3)}
 
 
-def render(design: str, inp: Inputs, scale: float = 1.0, target=None, opacity: int = 100):
+def render(design: str, inp: Inputs, scale: float = 1.0, target=None, opacity: int = 100, size_share=FRAME_SIZE):
     """Place and recolour the artwork. Returns (RGBA layer or None, metrics).
     target: pixel box of the structure to hide; defaults to the figure box. (scale: kept for callers.)"""
     design = design if design in DESIGNS else DEFAULT_DESIGN
-    layer, m = render_image_frame(inp, target or inp.figure_box, design)
+    layer, m = render_image_frame(inp, target or inp.figure_box, design, size_share=size_share)
     if layer is not None:
         layer, m["tone"] = apply_tone(layer, inp.seed)
         m["opacity"] = opacity / 100

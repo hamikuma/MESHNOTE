@@ -63,6 +63,7 @@ ApplicationWindow {
         HomeScreen {
             Layout.fillWidth: true; Layout.fillHeight: true
             onPickFolder: folderDlg.open()
+            onCustomizeParts: { app.setDetailMode(true); detail.partsScope = true }
             onPickBlender: blenderDlg.open()
         }
         DetailPanel {
