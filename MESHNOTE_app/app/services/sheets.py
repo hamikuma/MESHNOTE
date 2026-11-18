@@ -345,7 +345,7 @@ class Sheet:
             if self.opts.opacity and not np.any((np.asarray(layer.getchannel("A")) > 0) & (content > 0)):
                 raise ValueError("カスタム画像が図形と重なりません。画像を選び直してください")
             return layer, metrics
-        return P.render(self.opts.protection, inp, self.k, target=target)
+        return P.render(self.opts.protection, inp, self.k, target=target, opacity=self.opts.opacity)
 
     def _protect_each_region(self, base: Image.Image, seed: int):
         """UV pages with several layouts: every tile gets its own motif, sized to the UV drawn in
@@ -392,7 +392,7 @@ class Sheet:
         content[max(0, fb[1]):fb[3], max(0, fb[0]):fb[2]] = self.mask[max(0, fb[1]):fb[3], max(0, fb[0]):fb[2]]
         inp = P.Inputs(size=self.res, figure_box=fb, content=content, lines=np.asarray(self.lines.getchannel("A")),
                        forbidden=list(self.text_boxes), seed=seed)
-        return P.render("image_frame", inp, self.k, target=self._hide_target(fb))
+        return P.render("image_frame", inp, self.k, target=self._hide_target(fb), opacity=self.opts.opacity)
 
     # -- final assembly: transparent master, white = master over #FFFFFF
     def finalize(self, seed: int):

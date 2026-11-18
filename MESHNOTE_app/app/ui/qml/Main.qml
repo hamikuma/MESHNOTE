@@ -90,7 +90,7 @@ ApplicationWindow {
         Rectangle {
             anchors.fill: parent; anchors.margins: 24; radius: 18
             color: "transparent"; border.width: 2; border.color: Theme.c.accent
-            Text { anchors.centerIn: parent; text: "ドロップすると全モデルを解析して保存します"; font.pixelSize: 22; color: Theme.c.ink }
+            Text { anchors.centerIn: parent; text: app.detailMode && app.options.analyze_only ? "ドロップしてメッシュ一覧を取得" : "ドロップすると全モデルを解析して保存します"; font.pixelSize: 22; color: Theme.c.ink }
         }
     }
 

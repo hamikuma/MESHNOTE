@@ -75,7 +75,7 @@ def parse_args():
     p.add_argument("--input", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--root", default=None, help="input root folder (for texture relink & relative paths)")
-    p.add_argument("--mode", default="analyze", choices=["analyze", "probe"])
+    p.add_argument("--mode", default="analyze", choices=["analyze", "probe", "inventory"])
     p.add_argument("--scope", default=None, help="JSON file: {\"objects\": [names]}")
     p.add_argument("--camera", default="auto", choices=["auto", "front", "three_quarter", "back", "side"])
     p.add_argument("--main-size", default="1800x1800")
@@ -1816,8 +1816,6 @@ def run(args):
     if len(bpy.data.scenes) > 1:
         warns.add("MULTIPLE_SCENES", "info", count=len(bpy.data.scenes), used=scene.name)
 
-    progress("load", "テクスチャ参照を確認しています")
-    tex_report = resolve_textures(root, warns)
 
     inventory = build_inventory(scene, view_layer)
     auto_objs, excluded = default_scope(inventory)
@@ -1857,6 +1855,12 @@ def run(args):
     if other_types:
         warns.add("NON_MESH_OBJECTS_EXCLUDED", "info", types=other_types)
 
+    if args.mode == "inventory":
+        result["status"] = "ok"
+        result["warnings"] = warns.items
+        return result
+    progress("load", "テクスチャ参照を確認しています")
+    tex_report = resolve_textures(root, warns)
     apply_scope_visibility(scene, view_layer, mesh_objs, arm_objs)
     if args.mode == "probe":
         return run_probe(args, scene, mesh_objs, arm_objs, result, warns, views_dir, tex_report)

@@ -193,7 +193,7 @@ def test_drawing_is_not_weakened_outside_the_motif(monkeypatch):
     """Only the motif changes pixels: lines/UV/bones elsewhere are identical with and without it."""
     an = an_from(raw_sample())
     on = sheets_with_layers(an, ComposeOptions())
-    monkeypatch.setattr(P, "render", lambda design, inp, scale=1.0, target=None: (None, {"design": design, "applied": False}))
+    monkeypatch.setattr(P, "render", lambda design, inp, scale=1.0, target=None, opacity=100: (None, {"design": design, "applied": False}))
     off = sheets_with_layers(an, ComposeOptions())
     for (sh, t_on, _), (_, t_off, _) in zip(on, off):
         a, b = np.asarray(t_on, int), np.asarray(t_off, int)
@@ -547,3 +547,16 @@ def test_max_filter_matches_pil():
         a = ((rng.random(shape) < 0.01) * rng.integers(1, 255, shape)).astype(np.uint8)
         ref = np.asarray(Image.fromarray(a).filter(ImageFilter.MaxFilter(2 * r + 1)))
         assert np.array_equal(ref, sheets.max_filter(a, r))
+
+
+@pytest.mark.parametrize("design", P.DESIGNS)
+def test_builtin_opacity(design):
+    mask = np.full((256, 256), 255, np.uint8)
+    inp = P.Inputs(256, (0, 0, 256, 256), mask, mask, [])
+    full, _ = P.render(design, inp)
+    alpha = np.asarray(full.getchannel("A"))
+    assert alpha.max() == 255 and alpha.min() == 0
+    for percent in (0, 35):
+        layer, meta = P.render(design, inp, opacity=percent)
+        assert np.array_equal(np.asarray(layer.getchannel("A")), np.rint(alpha.astype(float) * percent / 100))
+        assert meta["opacity"] == percent / 100

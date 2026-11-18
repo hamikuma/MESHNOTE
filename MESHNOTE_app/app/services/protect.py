@@ -220,6 +220,9 @@ def render_image_frame(inp: Inputs, target, design: str = DEFAULT_DESIGN, custom
     art = custom if custom is not None else artwork(design)
     if art is None:
         return None, {"design": design, "applied": False, "reason": "artwork missing"}
+    if custom is None:
+        art = art.copy()
+        art.putalpha(art.getchannel("A").point([0] + [255] * 255))
     rotated = bool(spec.rotate and wants_rotation(target, art.size))
     if rotated:
         art = art.transpose(Image.Transpose.ROTATE_90)
@@ -347,11 +350,19 @@ def apply_tone(layer: Image.Image, seed: int):
         "applied": True, "hue_centre": round(c, 1), "hue_scale": round(k, 3), "saturation": round(sat, 3)}
 
 
-def render(design: str, inp: Inputs, scale: float = 1.0, target=None):
+def render(design: str, inp: Inputs, scale: float = 1.0, target=None, opacity: int = 100):
     """Place and recolour the artwork. Returns (RGBA layer or None, metrics).
     target: pixel box of the structure to hide; defaults to the figure box. (scale: kept for callers.)"""
     design = design if design in DESIGNS else DEFAULT_DESIGN
     layer, m = render_image_frame(inp, target or inp.figure_box, design)
     if layer is not None:
         layer, m["tone"] = apply_tone(layer, inp.seed)
+        m["opacity"] = opacity / 100
+        if opacity != 100:
+            alpha = layer.getchannel("A").point([round(v * opacity / 100) for v in range(256)])
+            layer.putalpha(alpha)
+            m["opaque_px"] = 0
+            m["translucent_px"] = int(np.count_nonzero(np.asarray(alpha)))
+            if opacity == 0:
+                m.update(applied=False, reason="不透明度 0%", on_content=0, content_covered=0)
     return layer, m

@@ -10,6 +10,8 @@ Item {
     signal pickBlender()
     readonly property bool hasResults: app.results.length > 0
 
+    readonly property bool inventoryOnly: app.detailMode && app.options.analyze_only
+
     function statusColor(s) { return s === "ok" ? Theme.c.ok : (s === "partial" ? Theme.c.warn : (s === "cancelled" ? Theme.c.ink3 : Theme.c.danger)) }
 
     Flickable {
@@ -63,13 +65,13 @@ Item {
                     spacing: home.hasResults ? 6 : 12
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: dz.containsDrag ? "ドロップすると全モデルを解析して保存します"
+                        text: dz.containsDrag ? (home.inventoryOnly ? "ドロップしてメッシュ一覧を取得" : "ドロップすると全モデルを解析して保存します")
                               : (home.hasResults ? "次の作品をドロップ" : "作品フォルダ・ZIP・unitypackage・モデルファイルをドロップ")
                         font.pixelSize: home.hasResults ? 18 : 24; font.weight: Font.Medium; color: Theme.c.ink
                     }
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: "含まれる全モデルを解析し、トポロジー・UV・ボーン構造（＋シェイプキー・アニメーション名）のPNGを transparent／white フォルダに自動保存します"
+                        text: home.inventoryOnly ? "メッシュ一覧を取得したあと、カスタマイズで出力するパーツを選べます" : "含まれる全モデルを解析し、トポロジー・UV・ボーン構造（＋シェイプキー・アニメーション名）のPNGを transparent／white フォルダに自動保存します"
                         font.pixelSize: 13; color: Theme.c.ink3
                     }
                     Text {
@@ -110,7 +112,7 @@ Item {
                         from: 0; to: Math.max(1, app.progress.modelsTotal)
                         value: app.progress.modelIndex + ({"load": 0.1, "analyze": 0.35, "render": 0.6, "compose": 0.8, "save": 0.95}[app.progress.stage] || 0)
                     }
-                    Text { text: "完成したモデルの画像はその場で保存されます。中止しても保存済みの画像は残ります。"; font.pixelSize: 12; color: Theme.c.ink3 }
+                    Text { text: app.progress.inventoryOnly ? "パーツ選択用のメッシュ一覧を取得しています。" : "完成したモデルの画像はその場で保存されます。中止しても保存済みの画像は残ります。"; font.pixelSize: 12; color: Theme.c.ink3 }
                 }
             }
 
@@ -183,7 +185,7 @@ Item {
             }
 
             RowLayout {
-                visible: home.hasResults && !app.busy
+                visible: !app.busy && app.results.some(r => r.models.some(m => m.thumbs.length > 0))
                 Layout.bottomMargin: 10
                 spacing: 8
                 Text { text: "プレビュー表示"; font.pixelSize: 12; color: Theme.c.ink3 }

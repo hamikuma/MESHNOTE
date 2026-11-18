@@ -48,6 +48,7 @@ class ComposeOptions:
     label: str = ""  # model identifier, shown when one input holds several models
     camera: str = "auto"
     exclude_patterns: str = ""
+    analyze_only: bool = False
     custom_path: str = ""
     opacity: int = 100
     hue_randomize: bool = False
@@ -85,6 +86,7 @@ class ComposeOptions:
             o.opacity = max(0, min(100, int(o.opacity)))
         except (TypeError, ValueError):
             o.opacity = 100
+        o.analyze_only = _bool(o.analyze_only, False)
         o.hue_randomize = _bool(o.hue_randomize, False)
         if o.hue_strength not in ("weak", "medium", "strong"):
             o.hue_strength = "medium"

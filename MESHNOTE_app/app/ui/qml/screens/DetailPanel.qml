@@ -71,6 +71,17 @@ Rectangle {
                 font.pixelSize: 12; color: Theme.c.ink3; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.bottomMargin: 8
             }
 
+            MnCheck {
+                objectName: "analyzeOnly"
+                text: "ドロップ時は解析のみ"
+                checked: panel.o.analyze_only
+                onToggled: app.setOption("analyze_only", checked)
+            }
+            Text {
+                visible: panel.o.analyze_only
+                text: "作品をドロップしてメッシュ一覧を取得し、画像にするパーツを選びます。"
+                wrapMode: Text.Wrap; Layout.fillWidth: true; color: Theme.c.ink3
+            }
             ColumnLayout {
                 visible: app.partModels.length > 0
                 Layout.fillWidth: true
@@ -181,11 +192,15 @@ Rectangle {
                 MnButton { text: "画像を選択"; onClicked: artworkDialog.open() }
                 Text { text: panel.o.custom_name; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: Theme.c.ink }
                 Image { source: panel.o.custom_url; sourceSize.width: 160; Layout.preferredHeight: 60; Layout.fillWidth: true; fillMode: Image.PreserveAspectFit }
-                Text { text: "不透明度 " + panel.o.opacity + "%"; color: Theme.c.ink }
-                Slider { Layout.fillWidth: true; from: 0; to: 100; stepSize: 1; value: panel.o.opacity; onMoved: app.setOption("opacity", value) }
                 MnCheck { text: "色相をランダムに変更"; checked: panel.o.hue_randomize; onToggled: app.setOption("hue_randomize", checked) }
                 Text { text: "画像の色合いを出力ごとにランダムに変更します。形状や透明度は維持されます。"; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.c.ink3 }
                 MnSegmented { visible: panel.o.hue_randomize; options: [{value:"weak",label:"弱"},{value:"medium",label:"中"},{value:"strong",label:"強"}]; value: panel.o.hue_strength; onPicked: v => app.setOption("hue_strength",v) }
+            }
+            ColumnLayout {
+                visible: panel.o.protection !== "none"
+                Layout.fillWidth: true
+                Text { text: "不透明度 " + panel.o.opacity + "%"; color: Theme.c.ink }
+                Slider { objectName: "protectionOpacity"; Layout.fillWidth: true; from: 0; to: 100; stepSize: 1; value: panel.o.opacity; onMoved: app.setOption("opacity", value) }
             }
             SectionLabel { text: "解像度"; Layout.topMargin: 12 }
             MnSegmented {

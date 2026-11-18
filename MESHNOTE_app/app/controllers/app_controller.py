@@ -128,7 +128,6 @@ class AppController(QObject):
         self._partsDone.connect(self._finish_parts)
         self._counts = {}
         self._queue = []
-        self._pending_paths = None
         self._last_paths = []
         self._detail = False
         self._opts = ComposeOptions()  # detail-mode values; basic mode always uses ComposeOptions()
@@ -275,9 +274,7 @@ class AppController(QObject):
         else:
             self._blender = {"state": "ok", "version": info.version_string, "path": info.path}
         self.changed.emit()
-        if self._blender["state"] == "ok" and self._pending_paths:
-            pend, self._pending_paths = self._pending_paths, None
-            self._start(pend)
+        self._start_next()
 
     @Slot(str)
     def setBlenderPath(self, url: str):
@@ -340,20 +337,28 @@ class AppController(QObject):
                 paths.append(p)
         if not paths:
             return
-        if self._busy:  # queue: dropped while a batch runs -> processed afterwards, in order
-            self._queue += paths
-            self.toast.emit(f"{len(paths)} 件を順番待ちに追加しました")
-            self.changed.emit()
-            return
-        if not self._effective_options().any_page_enabled():
+        opts = self._effective_options()
+        if not opts.analyze_only and not opts.any_page_enabled():
             self.toast.emit("出力するページがありません。カスタマイズで出力するページを選んでください")
             return
-        if self._blender.get("state") != "ok":
-            self._pending_paths = (self._pending_paths or []) + paths
-            if self._blender.get("state") != "checking":
-                self.toast.emit("解析エンジンの準備が終わると、自動で処理を始めます")
-            return
-        self._start(paths)
+        override = self._output_override()
+        # A drop keeps its settings even if the user switches modes while Blender is busy.
+        if self._queue and self._queue[-1][1:] == (opts, override):
+            self._queue[-1][0].extend(paths)
+        else:
+            self._queue.append((paths, opts, override))
+        if self._busy:
+            self.toast.emit(f"{len(paths)} 件を順番待ちに追加しました")
+        elif self._blender.get("state") not in ("ok", "checking"):
+            self.toast.emit("解析エンジンの準備が終わると、自動で処理を始めます")
+        self._start_next()
+
+    def _start_next(self):
+        if self._queue and not self._busy and self._blender.get("state") == "ok":
+            self._start(*self._queue.pop(0))
+
+    def _output_override(self):
+        return Path(self._out_override) if self._detail and self._out_override else None
 
     @Slot()
     def trySample(self):
@@ -364,12 +369,14 @@ class AppController(QObject):
     @Slot()
     def rerunLast(self):
         if self._last_paths and not self._busy:
-            if not self._effective_options().any_page_enabled():
+            opts = self._effective_options()
+            if not opts.any_page_enabled():
                 self.toast.emit("出力するページがありません。カスタマイズで出力するページを選んでください")
                 return
-            self._start(list(self._last_paths))
+            opts.analyze_only = False
+            self._start(list(self._last_paths), opts, self._output_override())
 
-    def _start(self, paths):
+    def _start(self, paths, opts, override):
         self._part_models.clear()
         self._part_results.clear()
         self.partsChanged.emit()
@@ -379,9 +386,8 @@ class AppController(QObject):
         self._run_id += 1
         self._progress = {"inputIndex": 0, "inputsTotal": len(paths), "inputName": Path(paths[0]).name, "modelIndex": 0,
                           "modelsTotal": 0, "modelName": "", "stage": "", "stageLabel": "探しています", "done": 0}
+        self._progress["inventoryOnly"] = opts.analyze_only
         self.changed.emit()
-        opts = self._effective_options()
-        override = Path(self._out_override) if (self._detail and self._out_override) else None
         blender = self._blender["path"]
         cancel = self._cancel
 
@@ -428,7 +434,10 @@ class AppController(QObject):
                               "outDir": "", "location": "", "models": [], "skipped": 0, "skippedList": []}]
             self._counts = {"ok": 0, "partial": 0, "failed": 1, "cancelled": 0}
             self.changed.emit()
-            self.autoFinished.emit(2)
+            if self._queue:
+                self._start_next()
+            else:
+                self.autoFinished.emit(2)
             return
         res = payload["res"]
         out = []
@@ -459,7 +468,8 @@ class AppController(QObject):
                 models.append({"id": m.model_id, "rel": m.rel, "status": m.status, "statusLabel": STATUS_LABEL.get(m.status, m.status),
                                "files": saved, "thumbs": thumbs,
                                "error": ERRORS.get(m.error, m.error) if m.error else "",
-                               "info": ("カスタマイズで選んだページがこのモデルにはありません（画像は作成していません）"
+                               "info": (f"メッシュ {len(m.meshes)} 件を解析しました。パーツ別出力で対象を選べます。"
+                                        if "INVENTORY_ONLY" in m.notes else "カスタマイズで選んだページがこのモデルにはありません（画像は作成していません）"
                                         if "NO_PAGES_FOR_OPTIONS" in m.notes else ""),
                                "notes": ", ".join(m.notes), "folder": str(m.folder) if m.folder else "", "seconds": m.seconds})
             out.append({"name": inp.name, "status": inp.status, "statusLabel": STATUS_LABEL.get(inp.status, inp.status),
@@ -475,8 +485,7 @@ class AppController(QObject):
         produced = c.get("ok", 0) + c.get("partial", 0)
         failed = c.get("failed", 0)
         if self._queue:
-            q, self._queue = self._queue, []
-            QTimer.singleShot(0, lambda: self._start(q))
+            self._start_next()
             return
         self.autoFinished.emit(0 if produced and not failed else (1 if produced else 2))
 
@@ -522,8 +531,7 @@ class AppController(QObject):
         count = sum(bool(r["folder"]) for r in results)
         self.toast.emit(f"パーツ別出力　成功 {count} 件 / 失敗 {len(results)-count} 件" + ("（中止）" if cancelled else ""))
         if self._queue:
-            paths, self._queue = self._queue, []
-            self._start(paths)
+            self._start_next()
 
     @Slot(str)
     def selectArtwork(self, url):

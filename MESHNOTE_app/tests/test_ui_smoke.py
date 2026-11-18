@@ -244,18 +244,38 @@ def test_customise_drop_rerun_and_basic_mode(ui, tmp_path):
 
 
 @needs_blender
-def test_parts_from_result_panel(ui, tmp_path, fixtures_dir):
+@pytest.mark.parametrize("inventory_only", [False, True])
+def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
     import json
     from pathlib import Path
     app, engine, ctrl, win = ui
     ctrl.setDetailMode(True)
     ctrl.resetOptions()
     ctrl.setOption("output_dir", str(tmp_path))
+    if inventory_only:
+        switch = _find(win, "analyzeOnly")
+        switch.toggle()
+        switch.toggled.emit()
+        assert ctrl.options["analyze_only"]
+        ctrl.setOption("opacity", 42)
     src = fixtures_dir / "f3_humanoid_rig" / "Mannequin.blend"
+    if inventory_only:
+        import zipfile
+        archive = tmp_path / "作品.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.write(src, "作品/Mannequin.blend")
+        src = archive
+        for page in ("export_topology", "export_uv", "export_rig", "export_features"):
+            ctrl.setOption(page, False)
     ctrl.openPaths([str(src)])
     _wait_done(app, ctrl)
     app.processEvents()
     assert _find(win, "partModels").property("currentIndex") == 0
+    if inventory_only:
+        assert ctrl.results[0]["models"][0]["files"] == 0
+        assert not list(tmp_path.rglob("*.png"))
+        ctrl.setOption("export_topology", True)
+        app.processEvents()
     export = _find(win, "exportParts")
     assert not export.property("enabled")
     _find(win, "selectAllParts").clicked.emit()
@@ -277,5 +297,26 @@ def test_parts_from_result_panel(ui, tmp_path, fixtures_dir):
     assert not part["error"]
     raw = json.loads((Path(part["folder"]) / "analysis.json").read_text("utf8"))
     assert raw["scope"]["objects"] == ["Body"]
+    if inventory_only:
+        assert raw["meshnote"]["pages"]["01_topology"]["protection"]["opacity"] == 0.42
+        assert not list(Path(original).glob("*/white/*.png"))
     ctrl.resetOptions()
     ctrl.setDetailMode(False)
+
+
+def test_delayed_drop_keeps_analysis_only_setting(ui, monkeypatch):
+    _, _, ctrl, _ = ui
+    calls = []
+    monkeypatch.setattr(ctrl, "_start", lambda paths, opts, dest: calls.append((paths, opts.analyze_only)))
+    monkeypatch.setattr(ctrl, "_blender", {"state": "checking"})
+    ctrl.setDetailMode(True)
+    ctrl.setOption("analyze_only", True)
+    ctrl.openPaths(["first.blend"])
+    ctrl.setDetailMode(False)
+    ctrl.openPaths(["second.blend"])
+    assert not calls
+    ctrl._blender["state"] = "ok"
+    ctrl._start_next()
+    ctrl._start_next()
+    assert calls == [(["first.blend"], True), (["second.blend"], False)]
+    ctrl.resetOptions()

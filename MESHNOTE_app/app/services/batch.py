@@ -369,17 +369,31 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
 
     on_stage("load")
     try:
-        run = run_worker(blender, str(path), str(root), camera=opts.camera, on_event=event, cancel=cancel)
+        run = run_worker(blender, str(path), str(root), mode="inventory" if opts.analyze_only else "analyze",
+                         camera=opts.camera, on_event=event, cancel=cancel)
     except WorkerError as e:
         res.status = "cancelled" if e.code == "CANCELLED" else "failed"
         res.error = e.code
         log(f"  {rel}: {e.code} {redact(e.detail, root)[:200]}".rstrip())
         return res
     try:
-        an, raw = _load_with_clips(run.analysis_path, clips or [], log)
+        if opts.analyze_only:
+            raw = json.loads(run.analysis_path.read_text(encoding="utf-8"))
+        else:
+            an, raw = _load_with_clips(run.analysis_path, clips or [], log)
         res.digest = before
         res.exclude_patterns = opts.exclude_patterns
         res.meshes = [i for i in raw.get("inventory", []) if i.get("in_scope") and i["type"] == "MESH"]
+        if opts.analyze_only:
+            if model_digest(path, root) != before:
+                raise ValueError("解析中にモデルが変更されました。もう一度ドロップしてください")
+            res.folder = out_dir / mid
+            res.folder.mkdir()
+            res.status = "ok"
+            res.notes.append("INVENTORY_ONLY")
+            res.seconds = round(time.time() - t0, 1)
+            log(f"  {rel}: メッシュ {len(res.meshes)} 件を解析")
+            return res
         on_stage("compose")
         o = ComposeOptions(**opts.to_dict())
         o.label = label
@@ -561,6 +575,7 @@ def _discover(p, opts, inp, log, temps):
 
 def export_parts(source, kind, model, blender, opts, names, individual, label, cancel, progress):
     opts = opts.normalized()
+    opts.analyze_only = False
     allowed = {i["name"] for i in model.meshes}
     if not names or len(set(names)) != len(names) or not set(names) <= allowed:
         raise ValueError("選択対象が無効です。元の入力を再解析してください")
