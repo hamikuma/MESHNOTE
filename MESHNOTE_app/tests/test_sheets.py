@@ -181,40 +181,12 @@ def layered():  # basic mode: the supplied frame artwork
     return sheets_with_layers(an_from(raw_sample()), ComposeOptions())
 
 
-@pytest.fixture(scope="module")
-def layered_ribbon():  # detail mode vector motif
-    return sheets_with_layers(an_from(raw_sample()), ComposeOptions(protection="ribbon"))
+LINE_DESIGNS = ("prism_line", "cross_lattice", "topology_net")
 
 
-def test_one_motif_on_every_page(layered, pages):
-    _, meta = pages
-    for sh, t, w in layered:
-        assert sh.figures
-        assert sh.protection["applied"], sh.kind
-        assert sh.protection_layer is not None
-    assert all(v["protection"]["design"] == "image_frame" for v in meta["pages"].values())  # basic mode = frame artwork
-
-
-def test_ribbon_has_translucent_and_opaque_parts_on_content_not_on_text(layered_ribbon):
-    for sh, t, w in layered_ribbon:
-        if sh.protection_layer is None:
-            continue
-        A = np.asarray(sh.protection_layer.getchannel("A"))
-        fb = sh.pbox(sh.protect_area or sh.figures[0])
-        opaque = sh.protection["opaque_area_of_content"]
-        assert 0.003 <= opaque <= 0.03, (sh.kind, opaque)
-        translucent = ((A > 0) & (A < 255)).sum()
-        assert translucent > (A == 255).sum() > 0  # mostly translucent ribbon, real opaque parts
-        m = sh.protection
-        assert m["on_content"] >= m["placement_tier"] >= 0.2  # strict tier first, relaxed only for sparse content
-        assert m["content_covered"] <= 0.15 and m["opaque_on_content"] >= 0.5
-        for x0, y0, x1, y1 in sh.text_boxes:
-            assert A[max(0, y0):y1, max(0, x0):x1].max() == 0  # never over text
-        for x, y in sh.keep_points:  # bone joints never under an opaque part
-            px, py = sh.px(x), sh.px(y)
-            assert A[max(0, py - 2):py + 3, max(0, px - 2):px + 3].max() < 255
-        ys, xs = np.nonzero(A > 40)  # (the very soft contact shadow may extend a few px)
-        assert fb[0] - 12 <= xs.min() and xs.max() <= fb[2] + 12 and fb[1] - 12 <= ys.min() and ys.max() <= fb[3] + 12
+@pytest.fixture(scope="module", params=LINE_DESIGNS)
+def layered_line(request):  # customise: the supplied line artworks
+    return request.param, sheets_with_layers(an_from(raw_sample()), ComposeOptions(protection=request.param))
 
 
 def test_drawing_is_not_weakened_outside_the_motif(monkeypatch):
@@ -232,12 +204,12 @@ def test_drawing_is_not_weakened_outside_the_motif(monkeypatch):
         assert np.abs(a - b)[outside].max() == 0
 
 
-def test_motif_is_deterministic_and_frame_is_selectable():
+def test_motif_is_deterministic_and_every_design_is_selectable():
     an = an_from(raw_sample())
     o1 = dict(sheets.compose_all(an, ComposeOptions(), seed_key="x"))
     o2 = dict(sheets.compose_all(an, ComposeOptions(), seed_key="x"))
     assert np.array_equal(np.asarray(o1["transparent/01_topology.png"]), np.asarray(o2["transparent/01_topology.png"]))
-    for design in ("ribbon", "frame"):  # detail mode: vector designs stay selectable
+    for design in LINE_DESIGNS:  # customise: the other artworks
         out, meta = sheets.compose_pages(an, ComposeOptions(protection=design), seed_key="x")
         assert meta["pages"]["01_topology"]["protection"]["design"] == design
         assert meta["pages"]["01_topology"]["protection"]["applied"]
@@ -245,12 +217,83 @@ def test_motif_is_deterministic_and_frame_is_selectable():
                                   np.asarray(o1["transparent/01_topology.png"]))
 
 
-def test_protection_module_has_no_text_logo_and_only_the_frame_asset():
+def test_watermark_can_be_switched_off_in_customise():
+    an = an_from(raw_with_uv_groups(3))
+    on = dict(sheets.compose_all(an, ComposeOptions(), seed_key="n"))
+    out, meta = sheets.compose_pages(an, ComposeOptions(protection="none"), seed_key="n")
+    out = dict(out)
+    assert set(out) == set(on)  # same pages, both folders
+    for page, v in meta["pages"].items():
+        assert v["protection"]["applied"] is False and v["protection"]["design"] == "none"
+        if not page.startswith("04_"):
+            assert v["protection"]["reason"] == "turned off in customise"
+    for name in out:
+        assert not np.array_equal(np.asarray(out[name]), np.asarray(on[name])) or name.split("/")[1].startswith("04_")
+    assert ComposeOptions().protection == "image_frame"  # basic mode always carries the frame
+
+
+def test_retired_designs_fall_back_to_the_frame():
+    for old in ("ribbon", "frame", "", None):
+        assert ComposeOptions(protection=old).normalized().protection == "image_frame"
+
+
+def test_protection_module_has_no_text_logo_and_only_the_supplied_artworks():
     src = open(P.__file__, encoding="utf-8").read()
-    assert ".text(" not in src and "font" not in src.lower()
+    assert ".text(" not in src and "font" not in src.lower() and "ImageDraw" not in src  # no drawn motifs any more
     assert "MESHNOTE" not in src.split('"""', 2)[2]
     assets = P.frame_asset_path().parent
-    assert P.frame_asset_path().exists() and [f.name for f in assets.iterdir()] == ["frame.png"]
+    assert P.DESIGNS == ("image_frame", "prism_line", "cross_lattice", "topology_net")
+    assert sorted(f.name for f in assets.iterdir() if f.is_file()) == sorted(
+        ["frame.png", "prism_line.png", "cross_lattice.png", "topology_net.png"])
+    assert sorted(f.name for f in (assets / "thumbs").iterdir()) == sorted(f"{d}.png" for d in P.DESIGNS)
+    for d in P.DESIGNS:
+        assert P.asset_path(d).exists() and P.artwork(d) is not None
+
+
+def test_line_artworks_are_placed_like_the_frame_and_recoloured(layered_line):
+    design, layered = layered_line
+    for sh, t, w in layered:
+        m = sh.protection
+        assert m["design"] == design and m["applied"], sh.kind
+        A = np.asarray(sh.protection_layer.getchannel("A"))
+        for r in (m.get("regions") or [m]):
+            if not r.get("applied"):
+                continue
+            x0, y0, x1, y1 = r["frame_box"]
+            fw, fh = r["size_of_target"]
+            assert 0.6 <= (fw * fh) ** 0.5 <= 0.72  # ~70 % of the target, like the frame
+            art = P.artwork(design)
+            aw, ah = (art.height, art.width) if r["rotated"] else art.size
+            aspect = ((x1 - x0) / (y1 - y0)) / (aw / ah)
+            assert 1 / 1.26 <= aspect <= 1.26  # turned by 90 deg rather than squashed
+            assert r["on_content"] > 0
+            assert "hue_centre" in r["tone"] or r["tone"].get("applied") is False  # random tone like the frame
+            if m.get("regions"):
+                continue
+            ys, xs = np.nonzero(A > 0)  # one artwork on the page: nothing outside its box
+            assert x0 - 1 <= xs.min() and xs.max() <= x1 + 1 and y0 - 1 <= ys.min() and ys.max() <= y1 + 1
+        for x0, y0, x1, y1 in sh.text_boxes:  # 01 / 02: never over text (03: text is drawn above it)
+            if not sh.structure_above_motif:
+                assert A[max(0, y0):y1, max(0, x0):x1].max() == 0
+
+
+def test_tall_targets_turn_the_wide_line_artworks():
+    art = P.artwork("prism_line")
+    assert art.width > art.height * 1.5  # 16:9 artwork
+    assert P.wants_rotation((0, 0, 500, 1500), art.size)  # tall figure
+    assert not P.wants_rotation((0, 0, 1500, 900), art.size)  # wide UV block
+    assert not P.wants_rotation((0, 0, 1000, 1000), art.size)  # square: keep as drawn (1.78 vs 0.56 is a tie)
+
+
+def test_line_artworks_fade_at_their_edges():
+    for d in LINE_DESIGNS:
+        f = P.feather(P.artwork(d), P.ARTWORKS[d].feather)
+        A = np.asarray(f.getchannel("A")).astype(int)
+        assert A[:, 0].max() <= 8 and A[:, -1].max() <= 8 and A[0].max() <= 8 and A[-1].max() <= 8
+        h, w = A.shape
+        core = (slice(h // 4, 3 * h // 4), slice(w // 4, 3 * w // 4))
+        assert np.array_equal(A[core], np.asarray(P.artwork(d).getchannel("A")).astype(int)[core])  # inside unchanged
+    assert P.ARTWORKS["image_frame"].feather == 0 and not P.ARTWORKS["image_frame"].rotate  # frame kept as drawn
 
 
 def test_frame_artwork_is_70_percent_of_the_drawn_structure(layered):
@@ -281,6 +324,9 @@ def test_frame_box_geometry():
 def test_frame_artwork_has_no_haze():
     A = np.asarray(P.frame_art().getchannel("A"))
     assert ((A > 0) & (A <= 4)).sum() == 0 and A.max() == 255
+    for d in LINE_DESIGNS:  # the near-invisible canvas noise of the supplied files was removed (<= 1.2 %)
+        A = np.asarray(P.artwork(d).getchannel("A"))
+        assert ((A > 0) & (A <= 3)).sum() == 0 and A.max() >= 240
 
 
 def test_white_and_transparent_carry_the_same_motif(layered):
@@ -328,9 +374,10 @@ def test_fit_tree_columns_never_overflow():
             assert len(p.lines) == 1 or fit["wrapped"]
 
 
-def test_uv_note_wording():
+def test_uv_page_has_no_overlap_note_line():
+    """v8: the red hatching stays, the legend line ("UVの重なり候補…") is gone and its space goes to the tiles."""
     src = open(sheets.__file__, encoding="utf-8").read()
-    assert "UVの重なり候補（左右で同じUVを使う場合も含む）" in src
+    assert "UVの重なり候補" not in src and "UV_NOTE" not in src
 
 
 # ----------------------------------------------------------------------------- UV 2 x 2 (v6)
@@ -377,7 +424,7 @@ def _tiles_px(sh):
 
 
 @pytest.mark.parametrize("n", [2, 3, 4])
-@pytest.mark.parametrize("design", ["image_frame", "ribbon", "frame"])
+@pytest.mark.parametrize("design", ["image_frame", "prism_line", "cross_lattice", "topology_net"])
 def test_every_uv_layout_on_a_page_is_protected(n, design):
     """Regression: with several UV layouts on one page, one motif used to land on a single tile only."""
     an = an_from(raw_with_uv_groups(n))
@@ -411,7 +458,7 @@ def test_uv_page_captions_and_single_note():
     opts = ComposeOptions().normalized()
     sh = sheets.page_uv(an, opts, lambda k: sheets.Sheet(k, an, opts))[0]
     text = sh.strings
-    assert sum(1 for t in text if t == sheets.UV_NOTE) <= 1
+    assert not any("重なり" in t for t in text)
     for g in an.uv_groups:
         assert g.material in text
         assert any(t.startswith("UV: ") and g.uv_maps[0] in t for t in text)
@@ -454,8 +501,9 @@ def _hues(layer):
     return hsv[..., 0][m] * 360 / 256
 
 
-def test_tone_keeps_alpha_and_lightness_and_avoids_hatch_red():
-    art = P.frame_art()
+@pytest.mark.parametrize("design", ["image_frame", "prism_line", "cross_lattice", "topology_net"])
+def test_tone_keeps_alpha_and_lightness_and_avoids_hatch_red(design):
+    art = P.artwork(design)
     base = np.asarray(art)
     centres = set()
     for seed in range(120):
@@ -472,8 +520,9 @@ def test_tone_keeps_alpha_and_lightness_and_avoids_hatch_red():
     assert len(centres) >= 6  # tones really vary (red side excluded on purpose)
 
 
-def test_tone_is_random_per_image_but_deterministic():
-    art = P.frame_art()
+@pytest.mark.parametrize("design", ["image_frame", "prism_line", "cross_lattice", "topology_net"])
+def test_tone_is_random_per_image_but_deterministic(design):
+    art = P.artwork(design)
     a1, _ = P.apply_tone(art, 1)
     a2, _ = P.apply_tone(art, 1)
     b, _ = P.apply_tone(art, 2)

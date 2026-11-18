@@ -5,15 +5,21 @@ No model is ever "chosen": every supported model file found is analysed and gets
 image set.  A failure in one model or one input never stops the others.
 
 .unitypackage: dropped directly, its models (and images, for texture relinking) are rebuilt
-in a temp folder and analysed.  Found inside a folder / ZIP, it is expanded only when that
+in a temp folder and analysed.  Unity AnimationClips (.anim) found in the input - loose, in a ZIP or
+in a .unitypackage (when the package itself is not expanded, only its clips are read) - are listed on
+a model's 04 page only when their bindings prove they belong to it (unity_anim.py).  Found inside a folder / ZIP, it is expanded only when that
 folder / ZIP holds no model files of its own (BOOTH sets often ship the same FBX both loose
 and inside the package; analysing both would duplicate every image set).
 
 Output (never inside the input)::
 
-    <parent of the folder / ZIP / file>/MESHNOTE_Output/<input name>[_002]/
+    <folder of MESHNOTE.exe>/MESHNOTE_Output/<input name>[_002]/
+      (customise "出力先": <chosen folder>/MESHNOTE_Output/...; when the MESHNOTE.exe folder is not writable,
+       e.g. under Program Files: <parent of the input>/MESHNOTE_Output/..., then Pictures/MESHNOTE/MESHNOTE_Output)
         analysis.log                       batch log (relative paths only)
-        <model id>/transparent/01_topology.png  02_uv.png  03_rig_structure.png  (+ 02_uv_02.png ... pages)
+        <model id>/transparent/01_topology.png  02_uv.png  03_rig_structure.png  04_shape_keys_animations.png
+                                           (+ 02_uv_02.png ... pages; 04 only when the model has shape keys
+                                           or animations; pages switched off in customise are not written)
         <model id>/white/      (same file names: the finished transparent page over #FFFFFF)
         <model id>/analysis.json           facts measured by the worker + output record
         <model id>/<armature>/...          only when one file holds several clearly separate rigs
@@ -33,10 +39,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from app import __version__
-from app.models.analysis import load_analysis
+from app.models.analysis import parse_analysis
 from app.models.options import ComposeOptions
+from app import paths as app_paths
 from app.paths import default_output_dir
-from app.services import safe_unitypackage, safe_zip
+from app.services import safe_unitypackage, safe_zip, unity_anim
 from app.services.blender_runner import CancelToken, WorkerError, cleanup, run_worker
 from app.services.sheets import compose_pages, png_bytes
 
@@ -79,6 +86,7 @@ class InputResult:
     error: str = ""
     models: list = field(default_factory=list)
     skipped: list = field(default_factory=list)  # [(rel, reason)]
+    clips: list = field(default_factory=list)  # unity_anim.Clip candidates found in this input
 
 
 @dataclass
@@ -145,12 +153,23 @@ def unique_dir(parent: Path, base: str) -> Path:
     return cand
 
 
-def session_dir(input_path: Path, fallback_root: Optional[Path] = None, override_root: Optional[Path] = None):
+_APP_ROOT = object()  # session_dir default: the MESHNOTE.exe folder (app_paths.app_output_root)
+
+
+def session_dir(input_path: Path, fallback_root: Optional[Path] = None, override_root: Optional[Path] = None,
+                app_root=_APP_ROOT):
+    """Output folder of one input and where it is: custom (customise folder) > app (next to MESHNOTE.exe,
+    the default) > sibling (next to the input) > fallback (Pictures). app_root=None skips the app folder."""
     name = safe_name(input_path.name if input_path.is_dir() else input_path.stem, "input")
     if override_root:
         root = Path(override_root) / OUTPUT_DIR
         if _writable(root):
             return unique_dir(root, name), "custom"
+    base = app_paths.app_output_root() if app_root is _APP_ROOT else app_root
+    if base:
+        root = Path(base) / OUTPUT_DIR
+        if _writable(root):
+            return unique_dir(root, name), "app"
     root = input_path.parent / OUTPUT_DIR
     if _writable(root):
         return unique_dir(root, name), "sibling"
@@ -202,7 +221,7 @@ def find_models(root: Path, exclude: str = "", packages: Optional[list] = None):
             rel = (rel_dir / fn).as_posix()
             ext = p.suffix.lower()
             if pats and any(fnmatch.fnmatch(rel, pt) or fnmatch.fnmatch(fn, pt) for pt in pats):
-                skipped.append((rel, "詳細モードの除外設定"))
+                skipped.append((rel, "カスタマイズの除外設定"))
                 continue
             if ext in MODEL_EXT:
                 if os.path.islink(p):
@@ -300,8 +319,18 @@ def _write_model(dst: Path, pages: list, analysis_raw: dict, meta: dict) -> list
     return names
 
 
+def _load_with_clips(analysis_path: Path, clips: list, log: BatchLog, indent: str = "    "):
+    """analysis.json of the worker + Unity clips proven to belong to this model."""
+    raw = json.loads(analysis_path.read_text(encoding="utf-8"))
+    if clips:
+        summary = unity_anim.associate(raw, clips)
+        log(f"{indent}unity clips: {summary.get('listed', 0)} of {summary.get('candidates', 0)} tied to this model")
+    return parse_analysis(raw, analysis_path.parent), raw
+
+
 def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, blender: str, opts: ComposeOptions,
-                   cancel: Optional[CancelToken], log: BatchLog, on_stage: Callable[[str], None], label: str) -> ModelResult:
+                   cancel: Optional[CancelToken], log: BatchLog, on_stage: Callable[[str], None], label: str,
+                   clips: Optional[list] = None) -> ModelResult:
     t0 = time.time()
     res = ModelResult(mid, rel, "failed")
     before = sha256(path)
@@ -319,8 +348,7 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
         log(f"  {rel}: {e.code} {redact(e.detail, root)[:200]}".rstrip())
         return res
     try:
-        an = load_analysis(run.analysis_path)
-        raw = json.loads(run.analysis_path.read_text(encoding="utf-8"))
+        an, raw = _load_with_clips(run.analysis_path, clips or [], log)
         on_stage("compose")
         o = ComposeOptions(**opts.to_dict())
         o.label = label
@@ -332,9 +360,12 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
                                 "scope": "visible, render-enabled mesh objects with faces; see scope.excluded"}}
         res.files = _write_model(out_dir / mid, pages, raw, meta)
         res.folder = out_dir / mid
+        if not pages:
+            res.notes.append("NO_PAGES_FOR_OPTIONS")
+            log(f"  {rel}: no page to write with the current customise settings (analysis.json only)")
         warn = [w for w in an.warnings if w.get("severity") in ("warn", "error")]
         res.status = "partial" if warn else "ok"
-        res.notes = [w.get("code") for w in warn]
+        res.notes = [w.get("code") for w in warn] + res.notes
         log(f"  {rel} -> {mid}/ ({', '.join(res.files)}) status {res.status}"
             + (f" warnings {res.notes}" if res.notes else ""))
         for ex in (raw.get("scope") or {}).get("excluded", []):
@@ -360,8 +391,7 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
                 sub = safe_name(g["armature"], "armature")
                 try:
                     r2 = run_worker(blender, str(path), str(root), scope=g["objects"], camera=opts.camera, cancel=cancel)
-                    an2 = load_analysis(r2.analysis_path)
-                    raw2 = json.loads(r2.analysis_path.read_text(encoding="utf-8"))
+                    an2, raw2 = _load_with_clips(r2.analysis_path, clips or [], log, "      ")
                     o2 = ComposeOptions(**o.to_dict())
                     o2.label = f"{label or Path(rel).name} · {g['armature']}"
                     p2, pm2 = compose_pages(an2, o2, seed_key=f"{rel}|{g['armature']}")
@@ -390,6 +420,26 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
 # ----------------------------------------------------------------------------- the batch
 
 
+def _clips_in(root: Path, prefix: str, log: BatchLog) -> list:
+    clips = unity_anim.scan_folder(root)
+    for c in clips:
+        c.rel = prefix + c.rel
+    if clips:
+        log(f"unity animation clips found: {len(clips)} in {prefix or './'}")
+    return clips
+
+
+def _package_clips(pp: Path, rel: str, log: BatchLog, temps: list) -> list:
+    """Only the AnimationClips of a package that is not expanded for models (names; never models)."""
+    try:
+        ex = safe_unitypackage.extract(pp, keep=safe_unitypackage.ANIM_ONLY)
+    except safe_unitypackage.PackageRejected as e:
+        log(f"unitypackage {rel}: clips not read ({e.code})")
+        return []
+    temps.append(ex.temp)
+    return _clips_in(ex.root, rel + "/", log)
+
+
 def _expand_nested(pkgs: list, has_models: bool, opts: ComposeOptions, inp: InputResult, log: BatchLog,
                    temps: list) -> list:
     """Models from .unitypackage files found inside a folder / ZIP, as (path, rel, root).
@@ -401,8 +451,9 @@ def _expand_nested(pkgs: list, has_models: bool, opts: ComposeOptions, inp: Inpu
     if not pkgs:
         return out
     if has_models:
-        for _, rel in pkgs:
+        for pp, rel in pkgs:
             inp.skipped.append((rel, UPKG_NOT_EXPANDED))
+            inp.clips += _package_clips(pp, rel, log, temps)
         return out
     first_err = ""
     for pp, rel in pkgs:
@@ -413,7 +464,8 @@ def _expand_nested(pkgs: list, has_models: bool, opts: ComposeOptions, inp: Inpu
             first_err = first_err or e.code
             continue
         temps.append(ex.temp)
-        log(f"unitypackage {rel}: {ex.assets} assets, {ex.kept} model/image files extracted")
+        log(f"unitypackage {rel}: {ex.assets} assets, {ex.kept} model/image/clip files extracted")
+        inp.clips += _clips_in(ex.root, rel + "/", log)
         for n_, why in ex.skipped:
             inp.skipped.append((f"{rel}/{n_}", why))
         found, skipped = find_models(ex.root, opts.exclude_patterns)
@@ -474,6 +526,7 @@ def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = 
                 found, skipped = find_models(root, opts.exclude_patterns, pkgs)
                 models = [(mp_, r_, root) for mp_, r_ in found]
                 inp.skipped += skipped
+                inp.clips += _clips_in(root, "", log)
                 models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
             elif kind == "folder":
                 root = p
@@ -481,6 +534,8 @@ def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = 
                 found, skipped = find_models(root, opts.exclude_patterns, pkgs)
                 models = [(mp_, r_, root) for mp_, r_ in found]
                 inp.skipped += skipped
+                if found or pkgs:
+                    inp.clips += _clips_in(root, "", log)
                 models += _expand_nested(pkgs, bool(found), opts, inp, log, temps)
             elif kind == "unitypackage":
                 root = p.parent
@@ -491,8 +546,9 @@ def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = 
                     log(f"unitypackage rejected: {e.code}")
                     continue
                 temps.append(ex.temp)
-                log(f"unitypackage: {ex.assets} assets, {ex.kept} model/image files extracted")
+                log(f"unitypackage: {ex.assets} assets, {ex.kept} model/image/clip files extracted")
                 inp.skipped += ex.skipped
+                inp.clips += _clips_in(ex.root, "", log)
                 found, skipped = find_models(ex.root, opts.exclude_patterns)
                 models = [(mp_, r_, ex.root) for mp_, r_ in found]
                 inp.skipped += skipped
@@ -526,7 +582,7 @@ def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = 
                 mr = _process_model(mp, rel, ids[rel], mroot, out_dir, blender, opts, cancel, log,
                                     lambda st, mi=mi, rel=rel: emit(phase="model", input_index=ii, inputs_total=len(paths),
                                                                     input_name=name, model_index=mi, models_total=len(models),
-                                                                    model_name=rel, stage=st), label)
+                                                                    model_name=rel, stage=st), label, inp.clips)
                 inp.models.append(mr)
                 emit(phase="model_done", input_index=ii, model_index=mi, models_total=len(models), model_name=rel,
                      status=mr.status)

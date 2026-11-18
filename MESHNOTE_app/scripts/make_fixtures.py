@@ -320,6 +320,16 @@ def export_fbx(path, objs=None):
     bpy.ops.export_scene.fbx(filepath=path, use_selection=False, path_mode="COPY", embed_textures=False)
 
 
+def export_fbx_anim(path):
+    """One take per NLA strip of the analysed rig (like a DCC export of several clips)."""
+    bpy.ops.export_scene.fbx(filepath=path, use_selection=False, path_mode="COPY", embed_textures=False,
+                             bake_anim=True, bake_anim_use_nla_strips=True, bake_anim_use_all_actions=False)
+
+
+def export_glb_anim(path):
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_animation_mode="ACTIONS")
+
+
 def export_glb(path):
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB")
 
@@ -359,6 +369,142 @@ def glb_to_vrm(glb_path, vrm_path, spec):
     body = struct.pack("<I4s", len(js), b"JSON") + js + rest
     with open(vrm_path, "wb") as f:
         f.write(b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body)
+
+
+# --------------------------------------------------------------------------------------------- v7 features
+
+
+SK_BODY = ["目_閉じ_左", "Mouth_A", "笑顔★(強)", "brow-up.L"]
+
+
+def keyframe_bone(arm, action_name, bone, values, slot_frames=(1, 12)):
+    arm.animation_data_create()
+    act = bpy.data.actions.new(action_name)
+    arm.animation_data.action = act
+    pb = arm.pose.bones[bone]
+    for f, v in zip(slot_frames, values):
+        pb.rotation_mode = "XYZ"
+        pb.rotation_euler = (v, 0, 0)
+        pb.keyframe_insert("rotation_euler", frame=f)
+    pb.rotation_euler = (0, 0, 0)
+    return act
+
+
+def build_features(with_hidden=True):
+    """Mannequin + shape keys (Basis + Japanese / symbol names, a Basis-only mesh, a shared mesh),
+    materials (shared across objects, an unused slot, an empty slot, a data-block no face uses),
+    actions (active, NLA, the same action twice, an unassigned bone action, a shape key action,
+    an action of an excluded object, an unrelated fake-user action)."""
+    (body, skirt, hair), arm = build_mannequin(True)
+    # materials: second material on part of the body, an unused slot, an empty slot
+    accent = material("Accent", (0.8, 0.2, 0.3))
+    body.data.materials.append(accent)
+    body.data.materials.append(material("Unused_Slot", (0.1, 0.9, 0.1)))
+    body.data.materials.append(None)
+    mw = body.matrix_world
+    for p in body.data.polygons:
+        if (mw @ p.center).z > 1.5:  # the head
+            p.material_index = 1
+    orphan = bpy.data.materials.new("Orphan_Data")
+    orphan.use_fake_user = True
+    # shape keys
+    body.shape_key_add(name="Basis")
+    for n in SK_BODY:
+        kb = body.shape_key_add(name=n)
+        kb.data[0].co.z += 0.01
+    skirt.shape_key_add(name="Basis")  # Basis only: no deform key
+    # two objects sharing one mesh (with its own keys) - listed once
+    bpy.ops.mesh.primitive_plane_add(size=0.12, location=(0.12, 0.05, 1.7))
+    rl = bpy.context.object
+    rl.name, rl.data.name = "Ribbon_L", "RibbonMesh"
+    rl.data.materials.append(bpy.data.materials["Cloth"])
+    rl.shape_key_add(name="Basis")
+    rl.shape_key_add(name="Ribbon_Wave").data[0].co.z += 0.02
+    smart_uv(rl)
+    rr = bpy.data.objects.new("Ribbon_R", rl.data)
+    bpy.context.scene.collection.objects.link(rr)
+    rr.location = (-0.12, 0.05, 1.7)
+    for o in (rl, rr):
+        o.parent = arm
+        o.matrix_parent_inverse = arm.matrix_world.inverted()
+    # actions
+    idle = keyframe_bone(arm, "Idle", "Spine", (0.0, 0.1))
+    walk = keyframe_bone(arm, "Walk", "UpperLeg.L", (0.0, 0.6))
+    run = keyframe_bone(arm, "Run", "UpperLeg.R", (0.0, 0.9))
+    wave = keyframe_bone(arm, "Wave_Fake", "LowerArm.L", (0.0, 1.2))
+    wave.use_fake_user = True
+    arm.animation_data.action = idle
+    t1 = arm.animation_data.nla_tracks.new()
+    t1.strips.new("Walk_strip", 1, walk)
+    t2 = arm.animation_data.nla_tracks.new()
+    t2.strips.new("Run_strip", 1, run)
+    t2.strips.new("Idle_again", 40, idle)  # same action twice
+    unrelated = bpy.data.actions.new("Unrelated_Bones")
+    unrelated.use_fake_user = True
+    fc_owner = bpy.data.objects.new("_tmp_unrelated", bpy.data.armatures.new("_tmp_arm"))
+    bpy.context.scene.collection.objects.link(fc_owner)
+    fc_owner.animation_data_create()
+    fc_owner.animation_data.action = unrelated
+    fc_owner.keyframe_insert("location", frame=1)  # object-level channel only (no bone / key)
+    fc_owner.animation_data.action = None
+    bpy.data.objects.remove(fc_owner)
+    key = body.data.shape_keys
+    key.animation_data_create()
+    blink = bpy.data.actions.new("Blink")
+    key.animation_data.action = blink
+    kb = key.key_blocks["目_閉じ_左"]
+    kb.value = 0.0
+    kb.keyframe_insert("value", frame=1)
+    kb.value = 1.0
+    kb.keyframe_insert("value", frame=6)
+    kb.value = 0.0
+    if with_hidden:  # excluded object with its own animation: must not be listed
+        bpy.ops.mesh.primitive_cube_add(size=0.2, location=(1.0, 0, 0.1))
+        px = bpy.context.object
+        px.name = "Proxy_Ref"
+        px.animation_data_create()
+        spin = bpy.data.actions.new("Proxy_Spin")
+        px.animation_data.action = spin
+        px.keyframe_insert("rotation_euler", frame=1)
+        px.rotation_euler.z = 1.0
+        px.keyframe_insert("rotation_euler", frame=10)
+        px.hide_set(True)
+        px.hide_render = True
+    bpy.context.scene.frame_end = 40
+    return body, arm
+
+
+def build_single_material():
+    reset()
+    bpy.ops.mesh.primitive_cube_add()
+    c = bpy.context.object
+    c.name = "Box"
+    smart_uv(c)
+    c.data.materials.append(material("Only", (0.5, 0.5, 0.5)))
+    c.data.materials.append(material("Never_Used", (0.9, 0.1, 0.1)))  # slot no face uses
+    return c
+
+
+def build_two_rigs_animated():
+    build_features(with_hidden=False)
+    for o in list(bpy.data.objects):
+        if o.name.startswith("Ribbon"):
+            bpy.data.objects.remove(o)
+    bpy.ops.object.select_all(action="SELECT")
+    bpy.ops.object.duplicate(linked=False)
+    for o in bpy.context.selected_objects:
+        o.location.x += 2.0
+        if o.type == "ARMATURE":
+            o.name = "Rig_B"
+            o.animation_data.action = keyframe_bone(o, "B_Dance", "Spine", (0.0, 0.4))
+            for t in list(o.animation_data.nla_tracks):
+                o.animation_data.nla_tracks.remove(t)
+        elif o.type == "MESH" and o.data.shape_keys is not None and len(o.data.shape_keys.key_blocks) > 1:
+            o.data.shape_keys.key_blocks[1].name = "B_only_key"
+            o.data.shape_keys.animation_data_clear()
+    for o in bpy.data.objects:
+        if o.type == "ARMATURE" and o.name != "Rig_B":
+            o.name = "Rig_A"
 
 
 def main():
@@ -449,6 +595,19 @@ def main():
         if o.type == "ARMATURE" and o.name != "Rig_B":
             o.name = "Rig_A"
     save(os.path.join(d12, "TwoAvatars.blend"))
+
+    # 13 shape keys / animations / materials (v7)
+    d13 = os.path.join(out, "f13_features")
+    build_features()
+    save(os.path.join(d13, "Features.blend"))
+    bpy.data.objects["Proxy_Ref"].hide_set(False)
+    export_fbx_anim(os.path.join(d13, "Features.fbx"))
+    export_glb_anim(os.path.join(d13, "Features.glb"))
+    glb_to_vrm(os.path.join(d13, "Features.glb"), os.path.join(d13, "Features.vrm"), "1.0")
+    build_single_material()
+    save(os.path.join(out, "f13_single_material", "Single.blend"))
+    build_two_rigs_animated()
+    save(os.path.join(out, "f14_two_rigs_anim", "TwoAnimated.blend"))
 
     if a.sample:
         sd = os.path.abspath(a.sample)

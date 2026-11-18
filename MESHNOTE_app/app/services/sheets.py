@@ -1,15 +1,23 @@
-"""Sheets (v6): three page kinds per model, each written into two folders with the same name.
+"""Sheets (v7): up to four page kinds per model, each written into two folders with the same name.
 
-    01_topology       one large real wireframe, object/mesh parent tree, 3 counts
+    01_topology       one large real wireframe, object/mesh parent tree, 4 counts
+                      (Triangles / Vertices / Mesh Objects / Materials)
     02_uv             real UV layouts, 2 x 2 per page (at most four; fewer are enlarged, more continue on
                       02_uv_02 ...), each cell: group, UV map, islands, meshes, texture size
     03_rig_structure  the bone layout fills the page as background, the whole bone tree is drawn over it
                       (2-5 columns around a free central channel, real glyph widths, largest font that fits);
                       only Bones / Deform Bones as numbers - mesh information lives on 01
+    04_shape_keys_animations
+                      names only: shape key names (grouped by mesh) and animation names, in as many columns
+                      as needed at the largest font that fits; a further page only when one page cannot
+                      stay readable.  Not written when the model has neither.  No protection motif (text only)
+
+Customise (ComposeOptions) can switch pages and their elements off; the remaining elements take the
+freed space.  Basic mode = every page and element.
 
 Pipeline per page: analysis data -> layout -> typography -> content mask -> (03: background lightened
-right under the text) -> protection motif (protect.py: Signature Ribbon by default, Prism Frame in
-detail mode; one per page - on 02_uv one per UV layout, so none is left bare - on the drawing,
+right under the text) -> protection artwork (protect.py: frame by default, prism line / cross lattice /
+topology net in customise, random colour tone; one per page - on 02_uv one per UV layout, so none is left bare - on the drawing,
 never over text) -> transparent RGBA ->
 white = transparent over #FFFFFF.  Files: transparent/<page>.png and white/<page>.png.
 """
@@ -342,7 +350,7 @@ class Sheet:
                 continue
             lay, m = self._render_protection(r, seed + 7919 * (i + 1), hide=r)
             m = dict(m, tile=i)
-            if lay is None:  # vector design found no strict placement: still protect with the frame artwork
+            if lay is None:  # artwork could not be placed (e.g. file missing): still protect with the frame artwork
                 lay, m2 = self._render_protection_frame(r, seed + 7919 * (i + 1))
                 if lay is not None:
                     m = dict(m2, tile=i, fallback_from=m.get("design"))
@@ -388,7 +396,11 @@ class Sheet:
             base.alpha_composite(self.lines)
             base.alpha_composite(self.top)
         self.protection = {"design": self.opts.protection, "applied": False, "reason": "no figure on this page"}
-        if len(self.protect_regions) > 1:
+        if getattr(self, "no_protection", False):  # 04: a text list - readability first, no motif
+            self.protection["reason"] = "text-only page (names list)"
+        elif self.opts.protection == "none":  # customise: watermark switched off
+            self.protection["reason"] = "turned off in customise"
+        elif len(self.protect_regions) > 1:
             self._protect_each_region(base, seed)
         else:
             areas = [a for a in (self.protect_area, self.figures[0] if self.figures else None) if a is not None]
@@ -911,37 +923,74 @@ def tree_in_area(sh: Sheet, new_sheet, kind: str, rect: Rect, rows: list, cont_t
 # ----------------------------------------------------------------------------- 01 topology
 
 
-def topology_stats(an: Analysis) -> list:
+def topology_stats(an: Analysis, opts: Optional[ComposeOptions] = None) -> list:
+    """Counts of 01. Materials = distinct materials really assigned to faces ("—" if not measured)."""
+    o = opts or ComposeOptions()
     t = an.totals
-    return [("Triangles", fmt_int(t.triangles if t else None)), ("Vertices", fmt_int(t.vertices if t else None)),
-            ("Mesh Objects", fmt_int(t.objects if t else None))]
+    items = []
+    if o.show_topology_stats:
+        items += [("Triangles", fmt_int(t.triangles if t else None)), ("Vertices", fmt_int(t.vertices if t else None)),
+                  ("Mesh Objects", fmt_int(t.objects if t else None))]
+    if o.show_material_count:
+        items.append(("Materials", fmt_int(an.materials_used)))
+    return items
+
+
+STAT_W = 760  # width of the counts block (label left, value right)
 
 
 def page_topology(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
+    """01. Elements that are switched off free their space: without the tree the wireframe grows,
+    without the wireframe the counts and the tree use the whole page."""
+    show_wire, show_tree = opts.show_wireframe, opts.show_mesh_tree
+    stats = topology_stats(an, opts)
+    if not (show_wire or show_tree or stats):
+        return []
     sh = new_sheet("01_topology")
     top = model_label(sh)
+    rows = hierarchy_rows(an)
+    stat_h = len(stats) * max(T_VALUE, T_ITEM) * sh.ts * 1.5
+    tree_rect = None
+    if not show_wire:
+        y = top
+        if stats:
+            y += stat_block(sh, M, y, STAT_W, stats) + 56
+        if show_tree:
+            y += heading(sh, M, y, "メッシュ階層", DESIGN - 2 * M)
+            tree_rect = Rect(M, y, DESIGN - 2 * M, BOTTOM - y)
+        extra = tree_in_area(sh, new_sheet, "01_topology", tree_rect, rows, "メッシュ階層") if tree_rect else []
+        return [sh] + extra
     clay = load_rgba(an.view_file("main", "clay"))
     mv = an.view("main") or {}
     crop = content_bbox(clay) if clay is not None else None
     aspect = ((crop[2] - crop[0]) / max(1, crop[3] - crop[1])) if crop else 1.0
-    stats = topology_stats(an)
-    rows = hierarchy_rows(an)
-    if aspect <= 1.15:  # tall or square: wireframe left, tree + counts right
-        main = Rect(M, top, 1440, BOTTOM - top)
+    if not show_tree and not stats:  # wireframe only: the whole page
+        main = Rect(M, top, DESIGN - 2 * M, BOTTOM - top)
+    elif aspect <= 1.15:  # tall or square: wireframe left, tree + counts right
+        side_w = DESIGN - 2 * M - 1440 - 72
+        if not show_tree:  # counts only: as narrow as their text, the wireframe takes the rest
+            need = max(sh.width(lb, T_ITEM) + 48 + sh.width(v, T_VALUE, "SemiBold") for lb, v in stats)
+            side_w = min(side_w, need)
+        main = Rect(M, top, DESIGN - 2 * M - side_w - 72, BOTTOM - top)
         cx = main.r + 72
         col = Rect(cx, top, DESIGN - M - cx, BOTTOM - top)
-        y = col.y + stat_block(sh, col.x, col.y, col.w, stats) + 56
-        y += heading(sh, col.x, y, "メッシュ階層", col.w)
-        tree_rect = Rect(col.x, y, col.w, BOTTOM - y)
+        y = col.y
+        if stats:
+            y += stat_block(sh, col.x, col.y, col.w, stats) + 56
+        if show_tree:
+            y += heading(sh, col.x, y, "メッシュ階層", col.w)
+            tree_rect = Rect(col.x, y, col.w, BOTTOM - y)
     else:  # wide: wireframe on top, tree left + counts right below
-        h_main = min(BOTTOM - top - 760, (DESIGN - 2 * M) / aspect * 1.04)
+        below = (760 if show_tree else stat_h + 64)
+        h_main = min(BOTTOM - top - below, (DESIGN - 2 * M) / aspect * 1.04) if show_tree else BOTTOM - top - below
         main = Rect(M, top, DESIGN - 2 * M, max(900, h_main))
         y0 = main.b + 64
-        stat_w = 760
-        stat_block(sh, DESIGN - M - stat_w, y0, stat_w, stats)
-        tw = DESIGN - 2 * M - stat_w - 96
-        y = y0 + heading(sh, M, y0, "メッシュ階層", tw)
-        tree_rect = Rect(M, y, tw, BOTTOM - y)
+        if stats:
+            stat_block(sh, DESIGN - M - STAT_W, y0, STAT_W, stats)
+        if show_tree:
+            tw = DESIGN - 2 * M - (STAT_W + 96 if stats else 0)
+            y = y0 + heading(sh, M, y0, "メッシュ階層", tw)
+            tree_rect = Rect(M, y, tw, BOTTOM - y)
     sh.figures.append(main)
     if clay is not None:
         tr = fit(clay.width, clay.height, main, crop)
@@ -953,7 +1002,7 @@ def page_topology(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
             sh.text_block(main.x + 40, main.y + main.h / 2, "エッジ数が上限を超えたため、ワイヤーフレームは描画していません", T_ITEM,
                           main.w - 80)
         sh.figures[0] = placed_rect(tr, crop)
-    extra = tree_in_area(sh, new_sheet, "01_topology", tree_rect, rows, "メッシュ階層")
+    extra = tree_in_area(sh, new_sheet, "01_topology", tree_rect, rows, "メッシュ階層") if tree_rect else []
     return [sh] + extra
 
 
@@ -1004,7 +1053,7 @@ def uv_caption(sh: Sheet, an: Analysis, g, x, y, w, draw=True) -> float:
     return h + 18
 
 
-def draw_uv_tile(sh: Sheet, an: Analysis, group, tile: Rect) -> bool:
+def draw_uv_tile(sh: Sheet, an: Analysis, group, tile: Rect, show_overlap: bool = True) -> bool:
     p = an.base_dir / group.file
     sh.figures.append(tile)
     if not p.exists():
@@ -1040,7 +1089,8 @@ def draw_uv_tile(sh: Sheet, an: Analysis, group, tile: Rect) -> bool:
     sh.vector("top", tile, grid)
     drew = False
     ov, shp = data.get("overlap"), data.get("overlap_shape")
-    if ov is not None and shp is not None and int(np.prod(shp)) > 1 and (group.overlap_ratio or 0) > 0 and du == 0 and dv == 0:
+    if show_overlap and ov is not None and shp is not None and int(np.prod(shp)) > 1 and (group.overlap_ratio or 0) > 0 \
+            and du == 0 and dv == 0:
         m = np.unpackbits(ov)[: int(np.prod(shp))].reshape(tuple(int(x) for x in shp))
         if m.any():
             mimg = Image.fromarray((m * 255).astype(np.uint8)).transpose(Image.FLIP_TOP_BOTTOM)
@@ -1071,9 +1121,6 @@ def draw_uv_tile(sh: Sheet, an: Analysis, group, tile: Rect) -> bool:
 
     sh.vector("lines", tile, edges)
     return drew
-
-
-UV_NOTE = "UVの重なり候補（左右で同じUVを使う場合も含む）"
 
 
 def uv_grid(sh: Sheet, an: Analysis, page: list, top: float, bottom: float):
@@ -1116,6 +1163,11 @@ def uv_grid(sh: Sheet, an: Analysis, page: list, top: float, bottom: float):
 
 
 def page_uv(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
+    """02. Overlap candidates are shown as red hatching on the UV drawing only (v8: no legend / note line;
+    the space goes to the UV tiles). Customise "UVの重なり表示" off: no hatching."""
+    if not opts.show_uv_layout:
+        return []
+    show_ov = opts.show_uv_overlap_note
     groups = sorted(an.uv_groups, key=lambda g: (-g.faces, g.material.lower()))
     if not groups:
         sh = new_sheet("02_uv")
@@ -1128,23 +1180,15 @@ def page_uv(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
     for page in uv_pages_plan(groups):
         sh = new_sheet("02_uv")
         top = model_label(sh)
-        has_note = any((g.overlap_ratio or 0) > 0 for g in page)
-        note_h = T_ITEM * 1.5 + 12 if has_note else 0
-        cells = uv_grid(sh, an, page, top, BOTTOM - note_h)
-        overlap = False
+        cells = uv_grid(sh, an, page, top, BOTTOM)
         for g, tile, cy in cells:
             uv_caption(sh, an, g, tile.x, cy, tile.w)
-            overlap |= draw_uv_tile(sh, an, g, tile)
+            draw_uv_tile(sh, an, g, tile, show_ov)
         # protection: one motif per tile (Sheet._protect_each_region), so no UV layout is left bare
         xs = [t.x for _, t, _ in cells] + [t.r for _, t, _ in cells]
         ys = [t.y for _, t, _ in cells] + [t.b for _, t, _ in cells]
         sh.protect_area = Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
         sh.protect_regions = [t for _, t, _ in cells]
-        if overlap:  # the note appears once per page
-            ly = BOTTOM - 8
-            sh.vector("top", Rect(M, ly - 50, 70, 54),
-                      lambda d, X, Y, W, ly=ly: d.rectangle((X(M + 4), Y(ly - 44), X(M + 50), Y(ly - 2)), fill=(*OVER, 150)))
-            sh.text(M + 70, ly - 6, UV_NOTE, T_ITEM, INK2)
         sh.uv_layout = {"groups": [g.material for g, _, _ in cells], "tile_px_at_2400": round(cells[0][1].w)}
         sheets.append(sh)
     if an.objects_without_uv:
@@ -1328,14 +1372,49 @@ def rig_counts(sh: Sheet, y: float, bones, deform) -> float:
     return y + stat_band(sh, y, [("Bones", fmt_int(bones)), ("Deform Bones", fmt_int(deform))], cols=2) + 28
 
 
+def _tree_on_text_page(sh: Sheet, new_sheet, rect: Rect, rows: list, title: str, header) -> list:
+    """Bone tree without the bone layout (customise): the whole tree at the largest font in 2-5 columns;
+    only if it cannot fit at TREE_MIN, further pages (same header). Returns the extra pages."""
+    ft = fit_tree(sh, rows, rect, (1, 2, 3, 4, 5))
+    if ft:
+        draw_fitted(sh, rect, ft)
+        sh.tree_layout = {"title": title, "rows": len(rows), "font_px_at_2400": ft["size"], "columns": ft["cols"],
+                          "pages": 1}
+        return []
+    cols = 5
+    gap = TREE_MIN * 1.4
+    col_w = (rect.w - (cols - 1) * gap) / cols
+    columns = split_branchwise(measure_rows(sh, rows, col_w, TREE_MIN, max_lines=4), rect.h)
+    chunks = [columns[i:i + cols] for i in range(0, len(columns), cols)]
+    reason = f"{len(rows)} bones do not fit on one page at >= {TREE_MIN}px in up to 5 columns"
+    out = []
+    for pi, chunk in enumerate(chunks):
+        page, r = (sh, rect) if pi == 0 else header(f"{title} ({pi + 1}/{len(chunks)})")
+        draw_fitted(page, r, {"columns": chunk, "col_w": col_w, "gap": gap})
+        page.tree_layout = {"title": title, "rows": len(rows), "font_px_at_2400": TREE_MIN, "columns": cols,
+                            "pages": len(chunks), "split_reason": reason}
+        page.notes.append("TREE_SPLIT: " + reason)
+        if pi:
+            out.append(page)
+    return out
+
+
 def page_rig(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
     """03: the bone layout fills the page as background; the bone hierarchy is drawn over it.
-    Only bone information (layout, hierarchy, Bones / Deform Bones). Mesh information lives on 01."""
+    Only bone information (layout, hierarchy, Bones / Deform Bones). Mesh information lives on 01.
+    Customise: without the layout the tree uses the page; without the tree the layout stands alone."""
+    show_diag, show_tree, show_stats = opts.show_bone_diagram, opts.show_bone_tree, opts.show_rig_stats
+    if not (show_diag or show_tree or show_stats):
+        return []
     if not an.armatures:
         sh = new_sheet("03_rig_structure")
-        y = rig_counts(sh, rig_header(sh, ""), 0, 0)
-        y += heading(sh, M, y, "ボーンなし（アーマチュアは含まれていません）", DESIGN - 2 * M) + 20
-        bone_layout(sh, an, None, Rect(M, y, DESIGN - 2 * M, BOTTOM - y))
+        y = rig_header(sh, "")
+        if show_stats:
+            y = rig_counts(sh, y, 0, 0)
+        if show_tree:
+            y += heading(sh, M, y, "ボーンなし（アーマチュアは含まれていません）", DESIGN - 2 * M) + 20
+        if show_diag:
+            bone_layout(sh, an, None, Rect(M, y, DESIGN - 2 * M, BOTTOM - y))
         sh.rig_layout = {"bones": 0}
         return [sh]
     sheets = []
@@ -1346,10 +1425,14 @@ def page_rig(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
 
         def start(page_title):
             sh = new_sheet("03_rig_structure")
-            y = rig_counts(sh, rig_header(sh, page_title), arm.bones, arm.deform_bones)
+            y = rig_header(sh, page_title)
+            if show_stats:
+                y = rig_counts(sh, y, arm.bones, arm.deform_bones)
             rect = Rect(M, y, DESIGN - 2 * M, BOTTOM - y)
+            if not show_diag:
+                return sh, rect, None, None
             placed = bone_layout(sh, an, arm, rect)
-            sh.dim_under_text = True
+            sh.dim_under_text = show_tree
             sh.structure_above_motif = True
             channel = rect.w * CHANNEL
             cx = placed.x + placed.w / 2 if placed else rect.x + rect.w / 2
@@ -1360,6 +1443,14 @@ def page_rig(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
             return sh, rect, cx, channel
 
         sh, rect, cx, channel = start(title)
+        if not show_tree:
+            sheets.append(sh)
+            continue
+        if not show_diag:
+            sheets.append(sh)
+            sheets += _tree_on_text_page(sh, new_sheet, rect, rows, "ボーン階層",
+                                         lambda t: start(t)[:2])
+            continue
         ft = fit_tree_channel(sh, rows, rect, cx, channel)
         if ft:
             for r, c, b in zip(ft["rects"], ft["columns"], ft["bases"]):
@@ -1385,6 +1476,365 @@ def page_rig(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
             sh.notes.append("TREE_SPLIT: " + reason)
             sheets.append(sh)
     return sheets
+
+
+# ----------------------------------------------------------------------------- 04 shape keys & animations
+
+
+FEAT_MAX = 56  # largest name font (px at 2400)
+FEAT_MIN = TREE_MIN  # 28: same readable minimum as the one-page bone tree (below it: a further page)
+FEAT_ONE_LINE_MIN = 40  # names stay on one line down to this size; only below it they may wrap (never cut)
+FEAT_MAX_COLS = 8
+FEAT_TITLE = "04_shape_keys_animations"
+
+
+@dataclass
+class FItem:
+    kind: str  # group | name | cont (continued group label)
+    text: str
+    group: int = -1  # index of the group header this name belongs to
+    lines: list = field(default_factory=list)
+    h: float = 0.0
+
+
+def feature_sections(an: Analysis, opts: ComposeOptions) -> list:
+    """[(title, items, grouped)] for the sections that have names (empty sections are not shown)."""
+    out = []
+    groups = an.shape_key_groups if opts.show_shape_keys else None
+    if groups:
+        items = []
+        grouped = True
+        for g in groups:
+            gi = len(items)
+            items.append(FItem("group", g["mesh"]))
+            items += [FItem("name", n, gi) for n in g["names"]]
+        out.append(("SHAPE KEYS", items, grouped))
+    anims = an.animation_names if opts.show_animations else None
+    if anims:
+        out.append(("ANIMATIONS", [FItem("name", n) for n in anims], False))
+    return out
+
+
+class _FeatMeasure:
+    """Measures names once per font size (glyph widths cached); wrapping is computed only for names
+    that do not fit on one line. Continuation lines get a hanging indent (the start of each name stays
+    obvious)."""
+
+    def __init__(self, sh: Sheet):
+        self.sh = sh
+        self.wcache = {}
+        self.lcache = {}
+
+    def geom(self, size):
+        return {"lh": size * 1.24, "gap": size * 0.26, "pre": size * 0.7, "indent": size * 0.9, "hang": size * 0.8}
+
+    def _adv(self, text, size, weight):
+        """Glyph advances of text in the face Sheet.text would use for it (cached per glyph)."""
+        f = self.sh.font(text, size, weight)
+        out = []
+        for ch in text:
+            key = (id(f), ch)
+            v = self.wcache.get(key)
+            if v is None:
+                v = f.getlength(ch) / self.sh.k
+                self.wcache[key] = v
+            out.append(v)
+        return out
+
+    def width(self, text, size, weight):
+        return sum(self._adv(text, size, weight))
+
+    def fits(self, text, size, avail, weight):
+        est = self.width(text, size, weight)
+        if est <= avail * 0.97:
+            return True
+        if est > avail * 1.03:
+            return False
+        return self.sh.width(text, size, weight) <= avail  # close call: exact measure
+
+    def lines(self, text, size, avail, weight):
+        if self.fits(text, size, avail, weight):
+            return [text]
+        key = (text, size, round(avail, 1), weight)
+        v = self.lcache.get(key)
+        if v is None:
+            v = self._wrap(text, size, avail, weight)
+            self.lcache[key] = v
+        return v
+
+    def _wrap(self, text, size, avail, weight):
+        """Greedy break on glyph advances: prefer the last _ . - space / in the second half of the line,
+        otherwise break between characters (CJK). Every line is checked with the exact width.
+        Lines after the first are narrower by the hanging indent. Nothing is ever dropped."""
+        adv = self._adv(text, size, weight)
+        hang = self.geom(size)["hang"]
+        out, start, n = [], 0, len(text)
+        while start < n:
+            lim = avail if not out else max(size * 3, avail - hang)
+            acc, end = 0.0, start
+            while end < n and acc + adv[end] <= lim * 0.985:
+                acc += adv[end]
+                end += 1
+            if end >= n:
+                cut = n
+            else:
+                end = max(end, start + 1)
+                cut = end
+                for j in range(end, start + (end - start) // 2, -1):
+                    if text[j - 1] in "_.- /" or text[j] in "（(":
+                        cut = j
+                        break
+            while cut > start + 1 and self.sh.width(text[start:cut], size, weight) > lim:
+                cut -= 1
+            out.append(text[start:cut])
+            start = cut
+        return out
+
+    def max_width(self, items, size):
+        return max((self.width(it.text, size, "Medium" if it.kind == "name" else "SemiBold") for it in items),
+                   default=0.0)
+
+    def measure(self, items, grouped, size, cw, max_lines):
+        """Copies of the items with wrapped lines and heights at this size / column width; None if a
+        name would need more than max_lines lines."""
+        g = self.geom(size)
+        out = []
+        for it in items:
+            if it.kind == "name":
+                avail = cw - (g["indent"] if grouped else 0)
+                ln = self.lines(it.text, size, avail, "Medium")
+            else:
+                ln = self.lines(it.text + ("（続き）" if it.kind == "cont" else ""), size, cw, "SemiBold")
+            if len(ln) > max_lines:
+                return None
+            out.append(FItem(it.kind, it.text, it.group, ln, g["lh"] * len(ln) + g["gap"]))
+        return out
+
+
+def _lower_bound_cols(sections, size, col_h, m) -> int:
+    """Columns needed at least if every name stayed on one line (cheap pruning)."""
+    g = m.geom(size)
+    n = sum(len(items) for _, items, _ in sections)
+    return int(math.ceil(n * (g["lh"] + g["gap"]) / max(1.0, col_h)))
+
+
+def _flow(items, ncols, col_h, size, m: "_FeatMeasure", cw):
+    """Fill up to ncols columns of height col_h top to bottom. A group label never ends a column
+    without its first name; a column that continues a group starts with the group label again
+    (muted, "（続き）"). Returns the columns or None."""
+    g = m.geom(size)
+    cols, cur, h = [], [], 0.0
+    cur_group = None
+    i = 0
+    while i < len(items):
+        it = items[i]
+        pre = g["pre"] if (it.kind == "group" and cur) else 0.0
+        need = pre + it.h
+        if it.kind == "group" and i + 1 < len(items) and items[i + 1].kind == "name":
+            need += items[i + 1].h
+        if h + need > col_h + 1e-6:
+            if not cur or all(c.kind == "cont" for c in cur):
+                return None  # does not fit even in an empty column
+            cols.append(cur)
+            if len(cols) >= ncols:
+                return None
+            cur, h = [], 0.0
+            if it.kind == "name" and cur_group is not None:
+                c = m.measure([FItem("cont", cur_group.text)], False, size, cw, 99)[0]
+                cur.append(c)
+                h += c.h
+            continue
+        if it.kind == "group":
+            cur_group = it
+            it = FItem(it.kind, it.text, it.group, it.lines, it.h)
+            it.pre = pre  # type: ignore[attr-defined]
+        cur.append(it)
+        h += pre + it.h
+        i += 1
+    if cur:
+        cols.append(cur)
+    return cols if len(cols) <= ncols else None
+
+
+def _min_cols(items, col_h, size, m, cw, limit):
+    for k in range(1, limit + 1):
+        c = _flow(items, k, col_h, size, m, cw)
+        if c is not None:
+            return k, c
+    return None, None
+
+
+def _balanced(items, k, col_h, size, m, cw):
+    """Same number of columns, but the lowest column height that still fits (even columns)."""
+    lo, hi = max(it.h for it in items), col_h
+    best = _flow(items, k, col_h, size, m, cw)
+    for _ in range(18):
+        mid = (lo + hi) / 2
+        c = _flow(items, k, mid, size, m, cw)
+        if c is not None:
+            best, hi = c, mid
+        else:
+            lo = mid
+    return best
+
+
+def fit_features(sh: Sheet, sections: list, width: float, col_h: float):
+    """One page: largest font, then fewest columns; every name kept (wrapped only if needed).
+    Returns {"size", "cols", "cw", "gap", "split": [cols per section], "columns": [[col, ...] per section]}."""
+    m = _FeatMeasure(sh)
+    n_sec = len(sections)
+    for max_lines, lo_size in ((1, FEAT_ONE_LINE_MIN), (4, FEAT_MIN)):
+        for size in range(FEAT_MAX, lo_size - 1, -2):
+            gap = size * 1.3
+            lb = max(n_sec, _lower_bound_cols(sections, size, col_h, m))
+            if lb > FEAT_MAX_COLS:
+                continue
+            for C in range(lb, FEAT_MAX_COLS + 1):
+                cw = (width - (C - 1) * gap) / C
+                if max_lines == 1 and any(m.max_width(items, size) > cw - (m.geom(size)["indent"] if grouped else 0)
+                                          for _, items, grouped in sections):
+                    continue
+                meas = [m.measure(items, grouped, size, cw, max_lines) for _, items, grouped in sections]
+                if any(x is None for x in meas):
+                    continue
+                need = []
+                for x in meas:
+                    k, _ = _min_cols(x, col_h, size, m, cw, C)
+                    need.append(k)
+                if any(k is None for k in need) or sum(need) > C:
+                    continue
+                # spare columns go to the section with the most text (it gets the larger share)
+                split = list(need)
+                load = [sum(it.h for it in x) for x in meas]
+                for _ in range(C - sum(split)):
+                    j = max(range(n_sec), key=lambda q: load[q] / split[q])
+                    split[j] += 1
+                columns = [_balanced(x, k, col_h, size, m, cw) for x, k in zip(meas, split)]
+                return {"size": size, "cols": C, "cw": cw, "gap": gap, "split": split, "columns": columns,
+                        "wrapped": max_lines > 1}
+    return None
+
+
+def paginate_features(sh: Sheet, sections: list, width: float, col_h: float):
+    """Fewest pages at FEAT_MIN, then the largest font with that page count. Sections start in a new
+    column; columns are filled top to bottom. Returns {"size", "cols", "cw", "gap", "pages": [[(sec, col)]]}."""
+    m = _FeatMeasure(sh)
+
+    def layout(size, max_pages=None):
+        best = None
+        gap = size * 1.3
+        lb = _lower_bound_cols(sections, size, col_h, m)
+        for C in range(2, FEAT_MAX_COLS + 1):
+            if max_pages is not None and lb > C * max_pages:
+                continue
+            cw = (width - (C - 1) * gap) / C
+            slots = []
+            ok = True
+            for si, (_, items, grouped) in enumerate(sections):
+                x = m.measure(items, grouped, size, cw, 6)
+                cols = _flow(x, 10 ** 6, col_h, size, m, cw) if x else None
+                if cols is None:
+                    ok = False
+                    break
+                slots += [(si, c) for c in cols]
+            if not ok:
+                continue
+            pages = [slots[i:i + C] for i in range(0, len(slots), C)]
+            cand = {"size": size, "cols": C, "cw": cw, "gap": gap, "pages": pages}
+            if best is None or len(pages) < len(best["pages"]):
+                best = cand
+        return best
+
+    base = layout(FEAT_MIN)
+    if base is None:
+        return None
+    for size in range(FEAT_MAX, FEAT_MIN - 1, -2):
+        lay = layout(size, len(base["pages"]))
+        if lay is not None and len(lay["pages"]) <= len(base["pages"]):
+            return lay
+    return base
+
+
+def draw_feature_column(sh: Sheet, x: float, y: float, col: list, size: float, grouped: bool):
+    g = {"lh": size * 1.24, "indent": size * 0.9, "hang": size * 0.8}
+    for it in col:
+        y += getattr(it, "pre", 0.0)
+        if it.kind == "name":
+            xx = x + (g["indent"] if grouped else 0)
+            for i, ln in enumerate(it.lines):  # continuation lines: hanging indent
+                sh.text(xx + (g["hang"] if i else 0), y + size * 0.98 + i * g["lh"], ln, size, INK)
+        else:
+            for i, ln in enumerate(it.lines):
+                sh.text(x, y + size * 0.98 + i * g["lh"], ln, size, ACCENT if it.kind == "group" else INK2,
+                        "SemiBold" if it.kind == "group" else "Medium")
+        y += it.h
+
+
+def page_features(an: Analysis, opts: ComposeOptions, new_sheet) -> list:
+    """04 SHAPE KEYS & ANIMATIONS: names only. Nothing is written when neither exists (or both are
+    switched off). Left: shape keys (grouped by mesh), right: animations; the share of the width
+    follows the amount of names. No protection motif: the page is a text list."""
+    sections = feature_sections(an, opts)
+    if not sections:
+        return []
+    sh = new_sheet(FEAT_TITLE)
+    top = model_label(sh)
+    head_h = T_HEAD * 1.32 + 30
+    y0 = top + head_h
+    width = DESIGN - 2 * M
+    col_h = BOTTOM - y0
+
+    def headings(page, spans, cw, gap):
+        """Section titles over their columns, all in one size: a title wider than its columns sets the
+        size for every title on the page (never cut, never over the next section)."""
+        size = T_HEAD
+        texts = [(title + ("（続き）" if cont else ""), x, ncols * cw + (ncols - 1) * gap) for title, x, cont, ncols in spans]
+        while size > 36 and any(page.width(t, size, "SemiBold") > span for t, _, span in texts):
+            size -= 2
+        for t, x, _ in texts:
+            page.text(x, top + T_HEAD * 0.98, t, size, INK, "SemiBold")
+
+    fit_ = fit_features(sh, sections, width, col_h)
+    if fit_:
+        x = M
+        spans = []
+        for (title, _, grouped), k, cols in zip(sections, fit_["split"], fit_["columns"]):
+            spans.append((title, x, False, k))
+            for ci in range(k):
+                if ci < len(cols):
+                    draw_feature_column(sh, x, y0, cols[ci], fit_["size"], grouped)
+                x += fit_["cw"] + fit_["gap"]
+        headings(sh, spans, fit_["cw"], fit_["gap"])
+        sh.no_protection = True
+        sh.feature_layout = {"sections": [t for t, _, _ in sections], "font_px_at_2400": fit_["size"],
+                             "columns": fit_["cols"], "split": fit_["split"], "pages": 1, "wrapped": fit_["wrapped"]}
+        return [sh]
+    pag = paginate_features(sh, sections, width, col_h)
+    if pag is None:  # a single name taller than a whole column: impossible in practice
+        sh.notes.append("FEATURES_UNPLACEABLE")
+        return [sh]
+    out = []
+    seen = set()
+    for pi, slots in enumerate(pag["pages"]):
+        page = sh if pi == 0 else new_sheet(FEAT_TITLE)
+        if pi:
+            model_label(page)
+        spans = []
+        for ci, (si, col) in enumerate(slots):
+            x = M + ci * (pag["cw"] + pag["gap"])
+            if not spans or spans[-1][3] != si:
+                spans.append([sections[si][0], x, si in seen, si, 0])
+                seen.add(si)
+            spans[-1][4] += 1
+            draw_feature_column(page, x, y0, col, pag["size"], sections[si][2])
+        headings(page, [(t, x, c, k) for t, x, c, _, k in spans], pag["cw"], pag["gap"])
+        page.no_protection = True
+        page.feature_layout = {"sections": [t for t, _, _ in sections], "font_px_at_2400": pag["size"],
+                               "columns": pag["cols"], "pages": len(pag["pages"]),
+                               "split_reason": f"names do not fit on one page at >= {FEAT_MIN}px in up to "
+                                               f"{FEAT_MAX_COLS} columns"}
+        out.append(page)
+    return out
 
 
 # ----------------------------------------------------------------------------- assembly
@@ -1415,14 +1865,22 @@ def compose_pages(an: Analysis, opts: ComposeOptions, seed_key: str = ""):
 
     out, meta = [], {"pages": {}, "min_text_px": 10 ** 9}
     seed = seed_from(seed_key or an.input_file)  # deterministic: same model + page + settings => same motif
-    for fn in (page_topology, page_uv, page_rig):
+    plan = (("export_topology", page_topology), ("export_uv", page_uv), ("export_rig", page_rig),
+            ("export_features", page_features))
+    for key, fn in plan:
+        if not opts.page_enabled(key):  # switched off in customise: the page is not written at all
+            continue
         sheets = fn(an, opts, new_sheet)
+        if not sheets:
+            continue
         for nm, sh in zip(page_names(sheets[0].kind, len(sheets)), sheets):
             t, w = sh.finalize(seed_from(seed, nm, opts.protection))
             out.append((f"{TRANSPARENT_DIR}/{nm}.png", t))
             out.append((f"{WHITE_DIR}/{nm}.png", w))
             meta["pages"][nm] = {"protection": sh.protection, "tree": getattr(sh, "tree_layout", None),
                                  "notes": sh.notes}
+            if getattr(sh, "feature_layout", None):
+                meta["pages"][nm]["features"] = sh.feature_layout
             meta["min_text_px"] = min(meta["min_text_px"], sh.min_text_px)
     return out, meta
 

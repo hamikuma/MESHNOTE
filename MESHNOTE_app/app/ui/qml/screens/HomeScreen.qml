@@ -69,7 +69,7 @@ Item {
                     }
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: "含まれる全モデルを解析し、トポロジー・UV・ボーン構造のPNGを transparent／white フォルダに自動保存します"
+                        text: "含まれる全モデルを解析し、トポロジー・UV・ボーン構造（＋シェイプキー・アニメーション名）のPNGを transparent／white フォルダに自動保存します"
                         font.pixelSize: 13; color: Theme.c.ink3
                     }
                     Text {
@@ -220,7 +220,8 @@ Item {
                         Text { visible: res.modelData.error !== ""; text: res.modelData.error; font.pixelSize: 13; color: Theme.c.danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                         Text {
                             visible: res.modelData.outDir !== ""
-                            text: res.modelData.outDir + (res.modelData.location === "fallback" ? "　（元の場所に書き込めないため、ピクチャに保存しました）" : "")
+                            text: res.modelData.outDir + (res.modelData.location === "sibling" ? "　（MESHNOTE.exe の場所に書き込めないため、入力の隣に保存しました）"
+                                  : res.modelData.location === "fallback" ? "　（MESHNOTE.exe の場所にも入力の隣にも書き込めないため、ピクチャに保存しました）" : "")
                             font.pixelSize: 12; color: Theme.c.ink3; Layout.fillWidth: true; elide: Text.ElideMiddle
                         }
                         Repeater {
@@ -246,7 +247,9 @@ Item {
                                     }
                                 }
                                 Text { visible: md.modelData.error !== ""; text: md.modelData.error; font.pixelSize: 12; color: Theme.c.danger; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                                Row {
+                                Text { visible: (md.modelData.info || "") !== ""; text: md.modelData.info || ""; font.pixelSize: 12; color: Theme.c.ink3; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                                Flow {
+                                    Layout.fillWidth: true
                                     spacing: 10
                                     visible: md.modelData.thumbs.length > 0
                                     Repeater {

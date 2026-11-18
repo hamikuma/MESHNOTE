@@ -34,8 +34,8 @@ try:
 except Exception:  # pragma: no cover - Blender always ships numpy
     np = None
 
-SCHEMA_VERSION = "1.0"
-WORKER_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.1"  # 1.1: material_usage, shape_keys, animations (additive)
+WORKER_VERSION = "1.2.0"
 PREFIX = "@@MESHNOTE "
 
 # --------------------------------------------------------------------------------------
@@ -336,6 +336,350 @@ def apply_scope_visibility(scene, view_layer, mesh_objs, arm_objs):
         rend = next((i for i, l in enumerate(uvl) if l.active_render), None)
         if rend is not None and uvl.active_index != rend:
             uvl.active_index = rend
+
+
+# --------------------------------------------------------------------------------------
+# materials actually used / shape key names / animation names (schema 1.1)
+# --------------------------------------------------------------------------------------
+
+
+def material_usage(mesh_objs):
+    """Distinct materials that are really assigned to at least one face of the analysed meshes.
+
+    Blender clamps an out-of-range polygon material_index to the last slot, so it is clamped here
+    too.  Empty slots, slots no face uses and materials that only exist in bpy.data are not counted.
+    Returns None for the whole block only if it cannot be measured."""
+    used = {}
+    slots_total = 0
+    empty_slots = 0
+    unused_slots = []
+    for o in mesh_objs:
+        me = o.data
+        slots = [s.material.name if s.material else None for s in o.material_slots]
+        slots_total += len(slots)
+        empty_slots += sum(1 for n in slots if n is None)
+        nf = len(me.polygons)
+        if not slots or nf == 0:
+            continue
+        mi = np.clip(foreach(me.polygons, "material_index", nf, np.int64), 0, len(slots) - 1)
+        counts = np.bincount(mi, minlength=len(slots))
+        for si, name in enumerate(slots):
+            if name is None:
+                continue
+            if counts[si] > 0:
+                u = used.setdefault(name, {"name": name, "objects": [], "faces": 0})
+                if o.name not in u["objects"]:
+                    u["objects"].append(o.name)
+                u["faces"] += int(counts[si])
+            else:
+                unused_slots.append({"object": o.name, "slot": si, "material": name})
+    names = sorted(used, key=lambda n: (-used[n]["faces"], n.lower()))
+    return {
+        "count": len(names),
+        "names": names,
+        "slots_total": slots_total,
+        "empty_slots": empty_slots,
+        "unused_slots": unused_slots,
+        "definition": "distinct materials assigned to at least one face of the analysed meshes "
+                      "(empty slots, slots no face uses and unused data-blocks are not counted)",
+    }
+
+
+def shape_key_info(mesh_objs):
+    """Shape key names per mesh data-block (objects sharing one mesh are listed once).
+
+    The reference (Basis) key is identified by Key.reference_key - not by its name - and is not
+    listed.  Names are kept exactly as stored (Unicode, symbols)."""
+    by_key = {}
+    order = []
+    for o in mesh_objs:
+        me = o.data
+        key = me.shape_keys
+        if key is None or len(key.key_blocks) == 0:
+            continue
+        ident = key.as_pointer()
+        if ident in by_key:
+            by_key[ident]["objects"].append(o.name)
+            continue
+        ref = key.reference_key
+        ref_name = ref.name if ref is not None else None
+        names = [kb.name for kb in key.key_blocks if not (ref is not None and kb.name == ref_name)]
+        by_key[ident] = {"mesh": o.name, "data": me.name, "objects": [o.name], "names": names,
+                         "reference": ref_name, "relative": bool(key.use_relative)}
+        # importers sometimes rename the object ("Body.001" next to an empty "Body") but keep the mesh name
+        if re.search(r"\.\d{3}$", o.name) and me.name == _strip_suffix(o.name):
+            by_key[ident]["label"] = me.name
+        order.append(ident)
+    objs = [by_key[i] for i in order if by_key[i]["names"]]
+    basis_only = [by_key[i]["mesh"] for i in order if not by_key[i]["names"]]
+    return {"status": "ok", "objects": objs, "basis_only": basis_only,
+            "total": sum(len(g["names"]) for g in objs)}
+
+
+def _strip_suffix(name: str) -> str:
+    return re.sub(r"\.\d{3}$", "", name or "")
+
+
+def action_fcurves(action):
+    """Every F-Curve of an action, for layered (Blender 4.4+: layers / strips / channel bags) and
+    legacy actions (Action.fcurves, removed in 5.0)."""
+    out = []
+    layers = getattr(action, "layers", None)
+    if layers is not None and len(layers):
+        for layer in layers:
+            for strip in layer.strips:
+                for cb in getattr(strip, "channelbags", []):
+                    out += list(cb.fcurves)
+        return out
+    fcs = getattr(action, "fcurves", None)
+    if fcs is not None:
+        out += list(fcs)
+    return out
+
+
+def action_fcurve_paths(action):
+    return [fc.data_path for fc in action_fcurves(action)]
+
+
+def action_moves(action, eps: float = 1e-5) -> bool:
+    """True when at least one channel changes over time (not a constant / baked-static curve)."""
+    for fc in action_fcurves(action):
+        kp = fc.keyframe_points
+        if len(kp) < 2:
+            continue
+        vals = [k.co[1] for k in kp]
+        if max(vals) - min(vals) > eps:
+            return True
+    return False
+
+
+def nla_actions(ad):
+    """Actions an AnimData uses: the active action and every NLA strip (meta strips included)."""
+    out = []
+    if ad is None:
+        return out
+    if ad.action is not None:
+        out.append((ad.action, None))
+
+    def walk(strips):
+        for st in strips:
+            if getattr(st, "action", None) is not None:
+                out.append((st.action, st.name))
+            if len(getattr(st, "strips", [])):
+                walk(st.strips)
+
+    for tr in ad.nla_tracks:
+        walk(tr.strips)
+    return out
+
+
+def _scope_ids(mesh_objs, arm_objs):
+    ids = []
+    for o in list(mesh_objs) + list(arm_objs):
+        ids.append(o)
+        if o.data is not None:
+            ids.append(o.data)
+        if o.type == "MESH" and o.data.shape_keys is not None:
+            ids.append(o.data.shape_keys)
+    return ids
+
+
+def _blend_animations(mesh_objs, arm_objs):
+    """.blend: actions referenced by the analysed objects (active action, NLA strips) plus unassigned
+    (fake-user) actions whose channels all resolve to bones / shape keys of exactly the analysed data."""
+    ids = _scope_ids(mesh_objs, arm_objs)
+    id_ptrs = {i.as_pointer() for i in ids}
+    found = {}
+    for idb in ids:
+        for act, strip in nla_actions(getattr(idb, "animation_data", None)):
+            e = found.setdefault(act.name, {"name": act.name, "source": "action", "via": [], "nla_strips": []})
+            via = f"{type(idb).__name__}:{idb.name}"
+            if via not in e["via"]:
+                e["via"].append(via)
+            if strip and strip not in e["nla_strips"]:
+                e["nla_strips"].append(strip)
+    # who uses each action (anything outside the analysed objects means it belongs elsewhere)
+    used_outside = set()
+    for coll in (bpy.data.objects, bpy.data.meshes, bpy.data.armatures, bpy.data.shape_keys, bpy.data.materials,
+                 bpy.data.cameras, bpy.data.lights, bpy.data.scenes, bpy.data.worlds):
+        for idb in coll:
+            if idb.as_pointer() in id_ptrs:
+                continue
+            for act, _ in nla_actions(getattr(idb, "animation_data", None)):
+                used_outside.add(act.name)
+    in_bones = {}
+    for a in arm_objs:
+        in_bones[a.name] = {b.name for b in a.data.bones}
+    out_bones = {o.name: {b.name for b in o.data.bones} for o in bpy.data.objects
+                 if o.type == "ARMATURE" and o.name not in in_bones}
+    in_keys = {}
+    for o in mesh_objs:
+        k = o.data.shape_keys
+        if k is not None:
+            in_keys[o.name] = {kb.name for kb in k.key_blocks}
+    out_keys = {k.name: {kb.name for kb in k.key_blocks} for k in bpy.data.shape_keys
+                if k.user is None or k.user.name not in {o.data.name for o in mesh_objs}}
+    unassociated = []
+    for act in bpy.data.actions:
+        if act.name in found or act.name in used_outside:
+            continue
+        bones, keys, other = set(), set(), 0
+        for dp in action_fcurve_paths(act):
+            m = re.match(r'pose\.bones\["((?:[^"\\]|\\.)*)"\]', dp)
+            k = re.match(r'key_blocks\["((?:[^"\\]|\\.)*)"\]', dp)
+            if m:
+                bones.add(m.group(1).replace('\\"', '"'))
+            elif k:
+                keys.add(k.group(1).replace('\\"', '"'))
+            else:
+                other += 1
+        if not bones and not keys:
+            unassociated.append({"name": act.name, "reason": "no bone or shape key channels"})
+            continue
+        ok_in = (not bones or any(bones <= s for s in in_bones.values())) and \
+                (not keys or any(keys <= s for s in in_keys.values()))
+        ok_out = (bones and any(bones <= s for s in out_bones.values())) or \
+                 (keys and any(keys <= s for s in out_keys.values()))
+        if ok_in and not ok_out:
+            found[act.name] = {"name": act.name, "source": "action", "via": [], "nla_strips": [],
+                               "association": "channels_match"}
+        else:
+            unassociated.append({"name": act.name,
+                                 "reason": "channels also match objects outside the analysis" if ok_in else
+                                 "channels do not match the analysed bones / shape keys"})
+    return list(found.values()), unassociated
+
+
+def _gltf_animations(path, mesh_objs, arm_objs):
+    """.glb / .gltf / .vrm: animation names from the file itself; an animation is listed when one of its
+    channels targets a node that became an analysed object or bone."""
+    try:
+        if path.lower().endswith(".gltf"):
+            with open(path, "r", encoding="utf-8") as f:
+                j = json.load(f)
+        else:
+            j, _ = read_glb_json(path)
+        if not isinstance(j, dict):
+            return None, [], "unreadable: not a glTF binary"
+    except Exception as e:
+        return None, [], f"unreadable: {type(e).__name__}"
+    anims = j.get("animations") or []
+    nodes = j.get("nodes") or []
+    meshes = j.get("meshes") or []
+    names = set()
+    for o in list(mesh_objs) + list(arm_objs):
+        names.add(_strip_suffix(o.name))
+        if o.data is not None:
+            names.add(_strip_suffix(o.data.name))
+        if o.type == "ARMATURE":
+            names |= {_strip_suffix(b.name) for b in o.data.bones}
+    found, unassoc = [], []
+    for i, a in enumerate(anims):
+        nm = a.get("name")
+        label = nm if nm else f"Animation {i + 1}"
+        tgt = [((c.get("target") or {}).get("node")) for c in a.get("channels") or []]
+        tnames = set()
+        for t in tgt:
+            if isinstance(t, int) and 0 <= t < len(nodes):
+                nd = nodes[t]
+                tnames.add(_strip_suffix(nd.get("name") or ""))
+                mi = nd.get("mesh")  # morph-target weights: the importer may name the object after the mesh
+                if isinstance(mi, int) and 0 <= mi < len(meshes):
+                    tnames.add(_strip_suffix(meshes[mi].get("name") or ""))
+        tnames.discard("")
+        if tnames & names:
+            found.append({"name": label, "source": "gltf_animation", "index": i, **({} if nm else {"unnamed": True})})
+        else:
+            unassoc.append({"name": label, "reason": "targets no analysed object or bone"})
+    return found, unassoc, None
+
+
+def _fbx_stack_names(path):
+    try:
+        try:
+            from io_scene_fbx import parse_fbx
+        except ImportError:  # extension layout (newer Blender)
+            import importlib
+            parse_fbx = importlib.import_module("bl_ext.system_addons.io_scene_fbx.parse_fbx")
+        root, _ = parse_fbx.parse(path)
+    except Exception:
+        return None
+    out = []
+    for e in root.elems:
+        if e.id == b"Objects":
+            for c in e.elems:
+                if c.id == b"AnimationStack" and len(c.props) > 1:
+                    nm = c.props[1]
+                    nm = nm.split(b"\x00\x01")[0] if isinstance(nm, bytes) else str(nm)
+                    out.append(nm.decode("utf-8", "replace") if isinstance(nm, bytes) else nm)
+    return out
+
+
+def _fbx_animations(path, mesh_objs, arm_objs):
+    """.fbx: Blender's importer makes one action per animated object and take, named '<object>|<take>'.
+    A take is listed when one of those actions belongs to an analysed object / its shape keys."""
+    ids = [i.name for i in _scope_ids(mesh_objs, arm_objs)]
+    stacks = _fbx_stack_names(path)
+    found, unassoc = {}, []
+    acts = [a.name for a in bpy.data.actions]
+    if stacks is None:  # file could not be parsed for take names: fall back to the action names
+        for an in acts:
+            for idn in ids:
+                if an.startswith(idn + "|") and len(an) > len(idn) + 1:
+                    take = an[len(idn) + 1:]
+                    found.setdefault(take, {"name": take, "source": "fbx_take", "actions": []})["actions"].append(an)
+        return list(found.values()), unassoc, "take names from action names"
+    idset = set(ids)
+    for st in stacks:
+        mine, others = [], []
+        for an in acts:
+            idn = an.split("|", 1)[0]
+            if an[len(idn) + 1:] != st and not an[len(idn) + 1:].startswith(st + "|"):
+                continue
+            (mine if idn in idset else others).append(an)
+        if not mine and not others:
+            unassoc.append({"name": st, "reason": "no curves imported"})
+            continue
+        # a take that moves only objects outside the analysis is theirs; a static pose take counts
+        moves_mine = any(action_moves(bpy.data.actions[a]) for a in mine)
+        moves_other = any(action_moves(bpy.data.actions[a]) for a in others)
+        if mine and (moves_mine or not moves_other):
+            found[st] = {"name": st, "source": "fbx_take", "actions": sorted(set(mine))}
+        else:
+            unassoc.append({"name": st, "reason": "animates no analysed object"})
+    return list(found.values()), unassoc, None
+
+
+def animation_info(fmt, path, mesh_objs, arm_objs):
+    """Names of the animations stored for the analysed objects.  status:
+    ok (measured; names may be empty), not_supported (the format has no animation: OBJ),
+    unverified (the file has animations that could not be tied to the analysed objects),
+    error (could not be read)."""
+    if fmt == "obj":
+        return {"status": "not_supported", "names": [], "clips": []}
+    try:
+        note = None
+        if fmt in ("gltf", "vrm"):
+            clips, unassoc, note = _gltf_animations(path, mesh_objs, arm_objs)
+            if clips is None:
+                return {"status": "error", "names": [], "clips": [], "note": note}
+        elif fmt == "fbx":
+            clips, unassoc, note = _fbx_animations(path, mesh_objs, arm_objs)
+        else:
+            clips, unassoc = _blend_animations(mesh_objs, arm_objs)
+        names = []
+        for c in clips:
+            if c["name"] not in names:
+                names.append(c["name"])
+        status = "ok"
+        if unassoc and any(u["reason"] == "no curves imported" for u in unassoc):
+            status = "unverified"
+        res = {"status": status, "names": names, "clips": clips, "unassociated": unassoc}
+        if note:
+            res["note"] = note
+        return res
+    except Exception as e:
+        return {"status": "error", "names": [], "clips": [], "note": f"{type(e).__name__}: {str(e)[:200]}"}
 
 
 # --------------------------------------------------------------------------------------
@@ -1631,6 +1975,17 @@ def run(args):
         warns.add("TEXTURE_RELINKED", "info", count=len(relinked))
     result["materials"] = materials
     result["textures"] = textures
+    try:
+        result["material_usage"] = material_usage(mesh_objs)
+    except Exception as e:  # unmeasured: never a guessed number
+        result["material_usage"] = {"count": None, "error": type(e).__name__}
+
+    progress("analyze", "シェイプキーとアニメーションを確認しています")
+    try:
+        result["shape_keys"] = shape_key_info(mesh_objs)
+    except Exception as e:
+        result["shape_keys"] = {"status": "error", "objects": [], "note": type(e).__name__}
+    result["animations"] = animation_info(fmt, args.input, mesh_objs, arm_objs)
 
     # UV
     progress("analyze", "UVを解析しています")

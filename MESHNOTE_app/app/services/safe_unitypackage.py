@@ -7,8 +7,9 @@ A .unitypackage is a gzip-compressed tar.  Each asset sits in a folder named by 
     <guid>/asset.meta   Unity import settings (not needed)
     <guid>/preview.png  Unity thumbnail (not needed)
 
-Only model files and images (for texture relinking) are rebuilt at their ``pathname``
-inside the temp folder; everything else (prefabs, materials, scripts, shaders...) is dropped.
+Only model files, images (for texture relinking) and AnimationClips (``.anim``, names only - see
+unity_anim.py) are rebuilt at their ``pathname`` inside the temp folder; everything else (prefabs,
+materials, scripts, shaders...) is dropped.  ``keep`` narrows this further (e.g. clips only).
 The tar is read once as a stream, nothing is executed, and the package itself is only read.
 
 Rejects (for that input only): corrupt / non-gzip data, unsafe pathnames (``..``, absolute
@@ -32,7 +33,8 @@ MAX_ENTRY = 4 * 1024 ** 3
 MAX_RATIO = 200              # whole stream: uncompressed / package size (only past 64 MB)
 MODEL_EXT = {".blend", ".fbx", ".glb", ".gltf", ".vrm", ".obj"}
 KEEP_EXT = MODEL_EXT | {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".tif", ".tiff", ".psd", ".exr", ".hdr",
-                        ".webp", ".dds", ".bin", ".mtl"}  # .bin/.mtl: data next to .gltf / .obj
+                        ".webp", ".dds", ".bin", ".mtl", ".anim"}  # .bin/.mtl: data next to .gltf / .obj
+ANIM_ONLY = frozenset({".anim"})
 
 
 class PackageRejected(Exception):
@@ -71,7 +73,8 @@ def _safe_rel(name: str) -> PurePosixPath:
     return rel
 
 
-def extract(pkg_path: str | Path, temp_parent: str | Path | None = None) -> Extracted:
+def extract(pkg_path: str | Path, temp_parent: str | Path | None = None, keep=None) -> Extracted:
+    keep_ext = frozenset(keep) if keep else KEEP_EXT
     pp = Path(pkg_path)
     try:
         pkg_size = max(1, pp.stat().st_size)
@@ -118,7 +121,7 @@ def extract(pkg_path: str | Path, temp_parent: str | Path | None = None) -> Extr
                     if total > 64 * 1024 ** 2 and total / pkg_size > MAX_RATIO:
                         raise PackageRejected("UPKG_BOMB", guid)
                     known = names.get(guid)
-                    if known is not None and Path(known).suffix.lower() not in KEEP_EXT:
+                    if known is not None and Path(known).suffix.lower() not in keep_ext:
                         continue  # pathname came first and says we don't need it
                     dst = stage / guid
                     src = tf.extractfile(m)
@@ -142,7 +145,7 @@ def extract(pkg_path: str | Path, temp_parent: str | Path | None = None) -> Extr
             if guid not in blobs and Path(pn).suffix == "":
                 continue  # folder entry
             assets += 1
-            if Path(pn).suffix.lower() not in KEEP_EXT:
+            if Path(pn).suffix.lower() not in keep_ext:
                 continue
             blob = blobs.get(guid)
             if blob is None:

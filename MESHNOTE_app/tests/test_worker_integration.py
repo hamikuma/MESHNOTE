@@ -184,3 +184,94 @@ def test_vrm_imports_with_humanoid_map(blender, fixtures_dir, name, spec):
     assert a.totals.triangles == 3768  # same mesh as the .blend source
     assert "closeup" not in a.raw["views"]
     assert any(b.humanoid == "hips" for b in a.armatures[0].bone_list)  # VRM humanoid name kept beside the real name
+
+
+# ----------------------------------------------------------------------------- v7: materials / shape keys / animations
+
+
+def _feat(blender, fixtures_dir, name, sub="f13_features"):
+    run_, _ = run(blender, fixtures_dir / sub / name, fixtures_dir / sub)
+    return json.loads(run_.analysis_path.read_text(encoding="utf-8")), run_
+
+
+SK_BODY = ["目_閉じ_左", "Mouth_A", "笑顔★(強)", "brow-up.L"]
+
+
+def test_features_blend(blender, fixtures_dir):
+    j, r = _feat(blender, fixtures_dir, "Features.blend")
+    mu = j["material_usage"]
+    # Body, Accent (part of the body), Cloth (skirt + both ribbons: counted once), Hair.
+    # Not counted: the unused slot, the empty slot, the material that only exists in bpy.data
+    assert mu["count"] == 4 and sorted(mu["names"]) == ["Accent", "Body", "Cloth", "Hair"]
+    assert mu["empty_slots"] == 1 and [u["material"] for u in mu["unused_slots"]] == ["Unused_Slot"]
+    sk = j["shape_keys"]
+    groups = {g["mesh"]: g for g in sk["objects"]}
+    assert groups["Body"]["names"] == SK_BODY  # Basis (reference key) not listed, names kept as stored
+    assert groups["Body"]["reference"] == "Basis"
+    assert groups["Ribbon_L"]["objects"] == ["Ribbon_L", "Ribbon_R"] and groups["Ribbon_L"]["names"] == ["Ribbon_Wave"]
+    assert "Skirt" in sk["basis_only"] and "Skirt" not in groups and "Hair" not in groups
+    # consistency with the existing per-object count (Basis + keys)
+    rows = {o["name"]: o for o in j["mesh"]["objects"]}
+    assert rows["Body"]["shape_keys"] - 1 == len(groups["Body"]["names"])
+    an = j["animations"]
+    assert an["status"] == "ok"
+    # active, NLA, the same action twice (once), the unassigned bone action, the shape key action
+    assert sorted(an["names"]) == ["Blink", "Idle", "Run", "Walk", "Wave_Fake"]
+    assert "Proxy_Spin" not in an["names"]  # belongs to an excluded object
+    assert "Unrelated_Bones" not in an["names"]
+    idle = next(c for c in an["clips"] if c["name"] == "Idle")
+    assert "Idle_again" in idle["nla_strips"]
+    a = load_analysis(r.analysis_path)
+    assert a.materials_used == 4 and a.animation_names and a.shape_key_groups[0]["names"]
+
+
+def test_features_fbx_takes(blender, fixtures_dir):
+    j, _ = _feat(blender, fixtures_dir, "Features.fbx")
+    assert j["material_usage"]["count"] == 4
+    assert {g["mesh"]: g["names"] for g in j["shape_keys"]["objects"]}["Body"] == SK_BODY
+    an = j["animations"]
+    assert an["status"] == "ok" and set(an["names"]) == {"Walk_strip", "Run_strip", "Idle_again"}
+    assert all(c["source"] == "fbx_take" for c in an["clips"])
+
+
+@pytest.mark.parametrize("name", ["Features.glb", "Features.vrm"])
+def test_features_gltf_and_vrm(blender, fixtures_dir, name):
+    j, r = _feat(blender, fixtures_dir, name)
+    assert j["material_usage"]["count"] == 4
+    a = load_analysis(r.analysis_path)
+    groups = {g["mesh"]: g["names"] for g in a.shape_key_groups}
+    assert groups["Body"] == SK_BODY  # VRM morph targets keep their names; importer suffix not shown
+    assert sorted(j["animations"]["names"]) == ["Blink", "Idle", "Run", "Walk", "Wave_Fake"]
+    assert [u["name"] for u in j["animations"]["unassociated"]] == ["Proxy_Spin"]  # excluded object's animation
+    if name.endswith(".vrm"):
+        assert j["vrm"]["spec"] == "1.0"  # the VRM extension is not mistaken for animations
+
+
+def test_no_material_single_material_no_shape_keys_no_actions(blender, fixtures_dir):
+    j, _ = _feat(blender, fixtures_dir, "Lantern.obj", "f9_obj")
+    assert j["material_usage"]["count"] == 0
+    assert j["animations"]["status"] == "not_supported"  # OBJ cannot hold animation: not "none found"
+    j, r = _feat(blender, fixtures_dir, "Single.blend", "f13_single_material")
+    assert j["material_usage"]["count"] == 1 and j["material_usage"]["unused_slots"][0]["material"] == "Never_Used"
+    assert j["shape_keys"]["objects"] == [] and j["animations"]["names"] == []
+    a = load_analysis(r.analysis_path)
+    assert a.shape_key_groups == [] and a.animation_names == []
+
+
+def test_two_rigs_keep_their_own_names(blender, fixtures_dir, tmp_path):
+    from app.services.batch import run_batch
+    src = tmp_path / "two"
+    shutil.copytree(fixtures_dir / "f14_two_rigs_anim", src)
+    res = run_batch([str(src)], blender.path)
+    m = res.inputs[0].models[0]
+    assert m.status in ("ok", "partial")
+    base = m.folder
+    ra = json.loads((base / "Rig_A" / "analysis.json").read_text(encoding="utf-8"))
+    rb = json.loads((base / "Rig_B" / "analysis.json").read_text(encoding="utf-8"))
+    assert "B_Dance" not in ra["animations"]["names"] and "Idle" in ra["animations"]["names"]
+    assert rb["animations"]["names"] == ["B_Dance"]
+    keys_a = [n for g in ra["shape_keys"]["objects"] for n in g["names"]]
+    keys_b = [n for g in rb["shape_keys"]["objects"] for n in g["names"]]
+    assert "B_only_key" not in keys_a and "B_only_key" in keys_b
+    for sub in ("Rig_A", "Rig_B"):
+        assert (base / sub / "white" / "04_shape_keys_animations.png").exists()

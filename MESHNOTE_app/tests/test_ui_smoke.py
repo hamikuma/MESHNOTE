@@ -44,12 +44,12 @@ def test_qml_loads_basic_mode_is_drop_only(ui):
 def test_detail_options_do_not_leak_into_basic_mode(ui):
     app, engine, ctrl, win = ui
     ctrl.setDetailMode(True)
-    ctrl.setOption("protection", "frame")
+    ctrl.setOption("protection", "cross_lattice")
     ctrl.setOption("resolution", 3000)
-    assert ctrl.options["protection"] == "frame" and ctrl.options["resolution"] == 3000
+    assert ctrl.options["protection"] == "cross_lattice" and ctrl.options["resolution"] == 3000
     ctrl.setDetailMode(False)
     from app.controllers.app_controller import AppController, ImageStore
-    fresh = AppController(ImageStore())  # next launch: basic mode = Signature Ribbon, 2400
+    fresh = AppController(ImageStore())  # next launch: basic mode = frame (standard), 2400
     assert fresh.options["protection"] == "image_frame" and fresh.options["resolution"] == 2400
     ctrl.resetOptions()
 
@@ -74,7 +74,7 @@ def test_drop_folder_and_vroid_zero_click(ui, tmp_path):
     code = _wait_done(app, ctrl)
     assert code == 1  # one input produced images, the .vroid one failed with guidance
     r = ctrl.results
-    assert r[0]["status"] == "ok" and r[0]["models"][0]["files"] == 6
+    assert r[0]["status"] == "ok" and r[0]["models"][0]["files"] == 6  # Lantern: no shape keys / animations -> no 04
     assert r[0]["models"][0]["thumbs"]
     assert "VRM" in r[1]["error"]
     out = tmp_path / "MESHNOTE_Output" / "ランタン 作品" / "Lantern_blend"
@@ -98,3 +98,146 @@ def test_cancel_keeps_finished_models(ui, tmp_path):
     out = tmp_path / "MESHNOTE_Output" / "multi"
     assert (out / models[0]["id"] / "white" / "01_topology.png").exists()
     assert not list(out.glob(".*partial*"))
+
+
+# ----------------------------------------------------------------------------- v7: カスタマイズ
+
+
+def _find(win, name):
+    """Object by objectName, including Repeater delegates (walks the visual item tree)."""
+    from PySide6.QtCore import QObject
+    hit = win.findChild(QObject, name)
+    if hit is not None:
+        return hit
+    stack = [win.contentItem()]
+    while stack:
+        it = stack.pop()
+        if it.objectName() == name:
+            return it
+        stack += it.childItems()
+    return None
+
+
+def test_customize_switch_label_and_checkboxes_are_wired(ui):
+    app, engine, ctrl, win = ui
+    sw = _find(win, "customizeSwitch")
+    assert sw is not None and sw.property("text") == "カスタマイズ"
+    ctrl.setDetailMode(True)
+    app.processEvents()
+    for key in ("export_topology", "show_material_count", "export_features", "show_shape_keys", "show_animations",
+                "show_uv_overlap_note", "show_bone_tree"):
+        cb = _find(win, "chk_" + key)
+        assert cb is not None, key
+        assert cb.property("checked") is True
+    # a click on the page checkbox goes to Python and disables its children in QML
+    page = _find(win, "chk_export_uv")
+    page.toggle()
+    page.toggled.emit()
+    app.processEvents()
+    assert ctrl.options["export_uv"] is False
+    assert _find(win, "chk_show_uv_layout").property("enabled") is False
+    # Python -> QML
+    ctrl.setOption("show_material_count", False)
+    app.processEvents()
+    assert _find(win, "chk_show_material_count").property("checked") is False
+    ctrl.selectAllOutputs()
+    app.processEvents()
+    assert ctrl.options["export_uv"] and ctrl.options["show_material_count"]
+    ctrl.setOption("show_animations", False)
+    ctrl.setOption("protection", "topology_net")
+    ctrl.resetOutputs()  # checkboxes back to default, other settings kept
+    assert ctrl.options["show_animations"] is True and ctrl.options["protection"] == "topology_net"
+    ctrl.resetOptions()
+    ctrl.setDetailMode(False)
+
+
+def test_design_picker_shows_a_thumbnail_per_design(ui):
+    """Customise: every protection design is a card with its own thumbnail; clicking one selects it."""
+    from pathlib import Path
+    from PySide6.QtCore import QUrl
+    app, engine, ctrl, win = ui
+    designs = ctrl.protectionDesigns
+    assert [d["value"] for d in designs] == ["image_frame", "prism_line", "cross_lattice", "topology_net", "none"]
+    assert [d["label"] for d in designs] == ["フレーム（標準）", "プリズムライン", "クロスラティス", "トポロジーネット", "なし"]
+    for d in designs[:-1]:
+        assert Path(QUrl(d["thumb"]).toLocalFile()).is_file()
+    assert designs[-1]["thumb"] == ""  # "なし": placeholder text instead of a thumbnail
+    ctrl.setDetailMode(True)
+    app.processEvents()
+    assert _find(win, "designPicker") is not None
+    for d in designs:
+        card = _find(win, "design_" + d["value"])
+        assert card is not None and card.property("visible")
+    assert _find(win, "design_image_frame").property("sel") is True
+    ctrl.setOption("protection", "prism_line")
+    app.processEvents()
+    assert _find(win, "design_prism_line").property("sel") is True
+    assert _find(win, "design_image_frame").property("sel") is False
+    ctrl.setOption("protection", "none")
+    app.processEvents()
+    assert ctrl.options["protection"] == "none" and _find(win, "design_none").property("sel") is True
+    ctrl.setOption("protection", "ribbon")  # retired design: back to the standard frame
+    assert ctrl.options["protection"] == "image_frame"
+    ctrl.resetOptions()
+    ctrl.setDetailMode(False)
+
+
+def test_all_pages_off_is_explained_and_nothing_starts(ui):
+    app, engine, ctrl, win = ui
+    ctrl.setDetailMode(True)
+    for k in ("export_topology", "export_uv", "export_rig", "export_features"):
+        ctrl.setOption(k, False)
+    app.processEvents()
+    assert ctrl.options["no_pages"] is True
+    assert _find(win, "noPagesWarning").property("visible") is True
+    msgs = []
+    ctrl.toast.connect(msgs.append)
+    ctrl.openPaths([str(GEN)])
+    assert not ctrl.busy and msgs and "カスタマイズ" in msgs[-1]
+    ctrl.setDetailMode(False)  # basic mode ignores the customise values
+    assert ctrl._effective_options().any_page_enabled()
+    ctrl.resetOptions()
+
+
+@needs_blender
+def test_customise_drop_rerun_and_basic_mode(ui, tmp_path):
+    """Customise settings reach the images: on a drop, on 'rerun last input'; off -> defaults again."""
+    app, engine, ctrl, win = ui
+    pump(app, lambda: ctrl.blender["state"] == "ok", 60)
+    src = tmp_path / "feat"
+    shutil.copytree(GEN / "f13_features", src)
+    for f in src.glob("Features.*"):
+        if f.suffix != ".blend":
+            f.unlink()
+    ctrl.setDetailMode(True)
+    ctrl.setOption("export_uv", False)
+    ctrl.setOption("show_animations", False)
+    ctrl.openPaths([str(src)])
+    _wait_done(app, ctrl)
+    out = tmp_path / "MESHNOTE_Output" / "feat" / "Features_blend"
+    names = sorted(p.name for p in (out / "white").glob("*.png"))
+    assert names == ["01_topology.png", "03_rig_structure.png", "04_shape_keys_animations.png"]
+    assert sorted(p.name for p in (out / "transparent").glob("*.png")) == names
+    m = ctrl.results[0]["models"][0]
+    assert m["files"] == 6 and [t["name"] for t in m["thumbs"]] == [n[:-4] for n in names]
+    meta = __import__("json").loads((out / "analysis.json").read_text(encoding="utf-8"))["meshnote"]
+    assert meta["options"]["export_uv"] is False
+    assert "ANIMATIONS" not in str(meta["pages"]["04_shape_keys_animations"]["features"]["sections"])
+    # rerun with another setting
+    ctrl.setOption("export_uv", True)
+    ctrl.setOption("export_features", False)
+    ctrl.rerunLast()
+    _wait_done(app, ctrl)
+    out2 = tmp_path / "MESHNOTE_Output" / "feat_002" / "Features_blend"
+    assert sorted(p.name for p in (out2 / "white").glob("*.png")) == ["01_topology.png", "02_uv.png",
+                                                                      "03_rig_structure.png"]
+    # customise off: basic mode = every page (04 because the model has shape keys / animations)
+    ctrl.setDetailMode(False)
+    ctrl.rerunLast()
+    _wait_done(app, ctrl)
+    out3 = tmp_path / "MESHNOTE_Output" / "feat_003" / "Features_blend"
+    assert sorted(p.name for p in (out3 / "white").glob("*.png")) == ["01_topology.png", "02_uv.png",
+                                                                      "03_rig_structure.png",
+                                                                      "04_shape_keys_animations.png"]
+    assert ctrl.results[0]["models"][0]["files"] == 8
+    ctrl.resetOptions()

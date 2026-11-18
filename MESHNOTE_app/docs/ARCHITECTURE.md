@@ -1,3 +1,42 @@
+# MESHNOTE アーキテクチャ（v8：ウォーターマーク刷新・出力先を MESHNOTE.exe の隣に）
+
+## v8 で追加・変更したもの
+
+| 区分 | 内容 |
+|---|---|
+| 保護デザイン | `options.PROTECTIONS = ("image_frame", "prism_line", "cross_lattice", "topology_net", "none")`。ベクター描画の「シグネチャーリボン」「プリズムフレーム」（`ribbon` / `frame`）は廃止し、`protect.py` から描画・配置探索のコードを削除。旧値は `normalized()` で `image_frame` に戻る |
+| アセット | `app/assets/protection/` に `prism_line.png`・`cross_lattice.png`・`topology_net.png` を追加（ユーザー提供の「プリズムライン」「クロスラティス」「トポロジーネット」。キャンバス全体にあった不透明度 1.2% 以下のほぼ見えないノイズのみ除去・余白を切り詰め。デザインは無変更）。`protect.ARTWORKS` に登録 |
+| 配置 | 4デザインとも `render_image_frame`：対象の実際に描かれた範囲の中心に約70%、縦横比の変更は 1.25 倍まで。線画3種（16:9）は `wants_rotation` で対象の縦横比により近くなる場合だけ 90° 回転し、`feather`（幅・高さの 6%）で端をフェード。フレームは回転・フェードなし |
+| 色調 | 4デザインとも `apply_tone`（従来どおり：ランダムな色相・彩度、赤系の窓を除外、シード＝モデル・ページ・UV タイルで決定論的） |
+| なし | `protection="none"`（カスタマイズのみ）：`Sheet.finalize` で保護レイヤーを描かず、`protection.reason = "turned off in customise"` |
+| サムネイル | `app/assets/protection/thumbs/<design>.png`（400×240、透明。`scripts/make_protection_thumbs.py` で再生成）。`AppController.protectionDesigns`（value / label / thumb の file URL）→ QML `components/DesignPicker.qml`（2列のカード、白地にサムネイル、選択中は枠とチェック。「なし」は文字表示） |
+| 出力先 | `paths.app_output_root()`：凍結時は `sys.executable` のフォルダ、ソース実行時は `MESHNOTE_app`、`MESHNOTE_OUTPUT_ROOT` で上書き。`batch.session_dir` の優先順は custom（カスタマイズの出力先）＞ **app（既定）** ＞ sibling（入力の隣）＞ fallback（ピクチャ）。結果画面で sibling / fallback の理由を表示 |
+| 02 UV | 重なり候補の注記行（赤い見本＋「UVの重なり候補（左右で同じUVを使う場合も含む）」）を削除。赤い斜線は従来どおり描き、注記の高さは UV 区画に回す。カスタマイズの項目名は「UVの重なり表示（赤い斜線）」（`show_uv_overlap_note`、OFF で斜線なし） |
+| テスト | `tests/test_output_location.py` を追加。`conftest` の autouse フィクスチャで他のテストは app フォルダなし（＝入力の隣）として従来の判定を検証 |
+
+---
+
+# MESHNOTE アーキテクチャ（v7：マテリアル数・シェイプキー・アニメーション・カスタマイズ）
+
+## v7 で追加・変更したもの
+
+| 区分 | 内容 |
+|---|---|
+| 解析 JSON | `schema_version` 1.0 → **1.1**（追加のみ。既存フィールドは不変）。`material_usage`・`shape_keys`・`animations` を追加。1.0 の JSON も読み込める（`Analysis.shape_key_groups` / `animation_names` は `None`＝未取得。`[]`＝取得済みで0件。マテリアル数は 1.0 では `materials[].faces > 0` の件数＝実測値から） |
+| マテリアル数 | `analyze.material_usage`：解析対象メッシュの各面の `material_index`（Blender と同じく範囲外は最後のスロットに丸める）で実際に使われたスロットのマテリアルを重複なしで集計。空スロット（`empty_slots`）・面のないスロット（`unused_slots`）・`bpy.data` にあるだけのものは数えない。例外時は `count: null`（画像では「—」） |
+| シェイプキー | `analyze.shape_key_info`：Key データブロック単位（同じメッシュデータを共有するオブジェクトは1件にまとめ `objects` に併記）。基準キーは `Key.reference_key` で判定（名前の比較ではない）。名前は記録どおり。基準キーのみのメッシュは `basis_only`。インポーターが付けた `Body.001`（データ名 `Body`）は `label` で元の名前を表示（他の名前と衝突する場合は使わない） |
+| アニメーション | `analyze.animation_info`。`.blend`：解析対象のオブジェクト・そのデータ・シェイプキーの AnimData が使う Action（アクティブ＋NLA ストリップ、メタストリップ内も）。Action ごとに重複なし（NLA ストリップ名は `clips[].nla_strips` に記録、表示は Action 名）。未割り当て（フェイクユーザー）の Action は、ボーン／シェイプキーのチャンネルがすべて解析対象のアーマチュア／メッシュに存在し、かつ解析対象外のものと一致しない場合だけ（`association: channels_match`）。F カーブはレイヤー化 Action（4.4+：layers/strips/channelbags）と旧 API の両方。`.fbx`：Blender 同梱 `io_scene_fbx.parse_fbx` で AnimationStack（テイク）名を読み、インポーターが作る `<ID名>|<テイク名>` の Action が解析対象の ID のものかで関連付け（解析対象外だけを動かすテイクは除外、静止ポーズのテイクは掲載）。`.glb/.gltf/.vrm`：ファイルの `animations[].name`、チャンネルの対象ノード（またはそのメッシュ）が解析対象のオブジェクト／ボーンになったものだけ。VRM の表情設定は扱わない。`.obj`：`not_supported`。読めない場合は `error`（「存在しない」と断定しない）。取り込めなかったテイクがあれば `unverified` |
+| Unity `.anim` | `app/services/unity_anim.py`。テキスト形式の AnimationClip を読み（`m_Name`、各カーブの `path`/`attribute`/`classID`。`\uXXXX` を復元。バイナリ形式は読めないとして除外）、**確認できる全バインディング**（blendShape：そのメッシュにそのシェイプキーがある／Transform：ボーンかオブジェクトがある／m_IsActive・Renderer：オブジェクトがある）が解析結果に存在する場合だけモデルに関連付け（`animations.unity`）。Humanoid のマッスルカーブや Unity 専用コンポーネントは確認対象外。確認できるものが0件なら掲載しない。ファイル名は使わない。.unitypackage は `.anim` も展開対象（`KEEP_EXT`）。フォルダ／ZIP にモデルが別にあり展開しない .unitypackage からは `.anim` だけを読む（`keep=ANIM_ONLY`）。分割リグの再解析にも同じ判定を適用 |
+| 04 ページ | `sheets.page_features`。セクション（SHAPE KEYS：メッシュ名の見出し＋名前／ANIMATIONS：名前）。1枚のレイアウト `fit_features`：28〜56px を大きい順、列数 1〜8 を少ない順に、各セクションに必要な最少列数を求め、余った列は文字量の多いセクションへ。列内は二分探索で高さを均等化。名前はまず1行（40px 以上）、次に折り返し可（ぶら下げインデント。区切り `_ . - 空白 / （` 優先、文字は落とさない）。グリフ幅はキャッシュ（`_FeatMeasure`）。見出しを列の途中で切らない（グループ見出しは最初の名前と同じ列）。続きの列の先頭に「〈メッシュ〉（続き）」。1枚に入らない場合のみ `paginate_features`（28px での最少ページ数を求め、そのページ数で入る最大の文字）。セクション見出しはページ内で同じ大きさ。保護レイヤーなし（`Sheet.no_protection`） |
+| 01 | `topology_stats` に Materials。要素の ON/OFF：ツリーなし→ワイヤーフレームを拡大（数値欄は文字幅だけ）／ワイヤーフレームなし→数値とツリーでページ全体（保護なし）／ワイヤーフレームのみ→全面 |
+| 02 | 注記 OFF で注記と重なりの斜線を描かない。UV 展開 OFF でページなし |
+| 03 | 配置図 OFF→ボーン階層をページ全体に（`_tree_on_text_page`、2〜5列、保護なし）／ツリー OFF→配置図のみ（保護は従来どおり）／統計 OFF→Bones 行なし |
+| オプション | `ComposeOptions` に `export_topology/uv/rig/features` と各 `show_*`（`show_uv_layout` を追加）。`normalized()` で bool に正規化、`page_enabled()`（ページ ON かつ要素が1つ以上）、`any_page_enabled()`、`with_outputs()`。`compose_pages` は無効なページを呼ばない。`analysis.json` の `meshnote.options` に記録 |
+| UI | 「詳細モード」→「カスタマイズ」（内部名 `detailMode`・`DetailPanel` は互換のため維持）。`DetailPanel` に `PageChecks`（`MnCheck`）を追加し `app.setOption` に直結、`app.options` から状態を反映。`selectAllOutputs()` / `resetOutputs()`。全ページ OFF は `options.no_pages` で案内を表示し、`openPaths` / `rerunLast` で開始しない。基本モードは常に `ComposeOptions()` |
+| 結果画面 | サムネイルは保存された `white/*.png` を列挙（04・続きページ・固定数を前提にしない）、透明版も同名で。保存枚数はモデルフォルダの PNG 実数。行は `Flow` で折り返し |
+
+---
+
 # MESHNOTE アーキテクチャ（v6：保護レイヤー刷新・出力フォルダ分離・UV 2×2・RIG 重ね合わせ）
 
 ## v6.1：フレーム画像を既定の保護レイヤーに

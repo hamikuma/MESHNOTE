@@ -4,8 +4,9 @@ Basic mode: drop folders / ZIPs / .unitypackage / model files (GUI, onto MESHNOT
 every model is analysed and its transparent PNGs are saved automatically.  No model
 choice, no start button, no save dialog.
 
-Detail mode (explicit switch, never persisted): protection design (frame artwork / ribbon / prism frame),
-optional credit text, resolution, camera, exclusions, output folder, re-run last input.
+Customise ("カスタマイズ"; explicit switch, never persisted - internally still ``detailMode``): which pages
+and which elements of each page are written (checkboxes), protection design (frame / prism line /
+cross lattice / topology net, picked from thumbnails), resolution, camera, exclusions, output folder, re-run last input.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QImage
 
 from app import __version__
 from app.i18n import catalog
-from app.models.options import ComposeOptions
+from app.models.options import OUTPUT_FLAGS, PROTECTION_LABELS, PROTECTIONS, ComposeOptions
 from app.paths import assets_dir
 from app.services import blender_locator
 from app.services.batch import MODEL_EXT, run_batch
@@ -145,6 +146,14 @@ class AppController(QObject):
     def version(self):
         return __version__
 
+    @Property("QVariantList", constant=True)
+    def protectionDesigns(self):
+        """Customise: the protection designs with their thumbnail (app/assets/protection/thumbs)."""
+        thumbs = assets_dir() / "protection" / "thumbs"
+        return [{"value": d, "label": PROTECTION_LABELS[d],
+                 "thumb": QUrl.fromLocalFile(str(thumbs / f"{d}.png")).toString() if (thumbs / f"{d}.png").exists() else ""}
+                for d in PROTECTIONS]
+
     # ------------------------------------------------------------------ state
     @Property(bool, notify=changed)
     def busy(self):
@@ -191,6 +200,7 @@ class AppController(QObject):
         d = self._opts.to_dict()
         d["output_dir"] = self._out_override
         d["has_last"] = bool(self._last_paths)
+        d["no_pages"] = not self._opts.any_page_enabled()  # customise: every page switched off
         return d
 
     @Slot(str, "QVariant")
@@ -200,7 +210,14 @@ class AppController(QObject):
             self._out_override = QUrl(v).toLocalFile() if v.startswith("file:") else v
         elif hasattr(self._opts, key):
             cur = getattr(self._opts, key)
-            setattr(self._opts, key, int(value) if isinstance(cur, int) and not isinstance(cur, bool) else value)
+            if isinstance(cur, bool):
+                value = bool(value)
+            elif isinstance(cur, int):
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    value = cur
+            setattr(self._opts, key, value)
             self._opts = self._opts.normalized()
         self.optionsChanged.emit()
 
@@ -209,6 +226,24 @@ class AppController(QObject):
         self._opts = ComposeOptions()
         self._out_override = ""
         self.optionsChanged.emit()
+
+    @Slot()
+    def selectAllOutputs(self):
+        """Customise: every page and every element on."""
+        self._opts = self._opts.with_outputs(True)
+        self.optionsChanged.emit()
+
+    @Slot()
+    def resetOutputs(self):
+        """Customise: page / element checkboxes back to the defaults (other settings kept)."""
+        d = ComposeOptions()
+        for k in OUTPUT_FLAGS:
+            setattr(self._opts, k, getattr(d, k))
+        self.optionsChanged.emit()
+
+    def _effective_options(self) -> ComposeOptions:
+        """Customise on: its values; off: the basic-mode defaults (every page, every element)."""
+        return ComposeOptions(**self._opts.to_dict()) if self._detail else ComposeOptions()
 
     # ------------------------------------------------------------------ engine
     @Slot()
@@ -301,6 +336,9 @@ class AppController(QObject):
             self.toast.emit(f"{len(paths)} 件を順番待ちに追加しました")
             self.changed.emit()
             return
+        if not self._effective_options().any_page_enabled():
+            self.toast.emit("出力するページがありません。カスタマイズで出力するページを選んでください")
+            return
         if self._blender.get("state") != "ok":
             self._pending_paths = (self._pending_paths or []) + paths
             if self._blender.get("state") != "checking":
@@ -317,6 +355,9 @@ class AppController(QObject):
     @Slot()
     def rerunLast(self):
         if self._last_paths and not self._busy:
+            if not self._effective_options().any_page_enabled():
+                self.toast.emit("出力するページがありません。カスタマイズで出力するページを選んでください")
+                return
             self._start(list(self._last_paths))
 
     def _start(self, paths):
@@ -327,7 +368,7 @@ class AppController(QObject):
         self._progress = {"inputIndex": 0, "inputsTotal": len(paths), "inputName": Path(paths[0]).name, "modelIndex": 0,
                           "modelsTotal": 0, "modelName": "", "stage": "", "stageLabel": "探しています", "done": 0}
         self.changed.emit()
-        opts = ComposeOptions(**self._opts.to_dict()) if self._detail else ComposeOptions()
+        opts = self._effective_options()
         override = Path(self._out_override) if (self._detail and self._out_override) else None
         blender = self._blender["path"]
         cancel = self._cancel
@@ -382,25 +423,30 @@ class AppController(QObject):
         for ii, inp in enumerate(res.inputs):
             models = []
             for mi, m in enumerate(inp.models):
-                thumbs = []
-                if m.folder:
-                    for cat in ("01_topology", "02_uv", "03_rig_structure"):
+                thumbs, saved = [], 0
+                if m.folder and m.folder.is_dir():
+                    # from the images really on disk: every page (04, continuation pages), no fixed list
+                    saved = sum(1 for _ in m.folder.rglob("*.png"))
+                    for wf in sorted((m.folder / "white").glob("*.png")):
+                        cat = wf.stem
                         t = {"name": cat}
                         for bg in ("white", "transparent"):
-                            f = f"{bg}/{cat}.png"
-                            if f not in m.files:
+                            f = m.folder / bg / wf.name
+                            if not f.exists():
                                 continue
                             key = f"r{self._run_id}_{ii}_{mi}_{cat}_{bg}"
                             try:
-                                self.images.put(key, checker_thumb(m.folder / f))
+                                self.images.put(key, checker_thumb(f))
                                 t[bg] = f"image://mn/{key}"
                             except Exception:
                                 pass
                         if "white" in t:
                             thumbs.append(t)
                 models.append({"id": m.model_id, "rel": m.rel, "status": m.status, "statusLabel": STATUS_LABEL.get(m.status, m.status),
-                               "files": len([f for f in m.files]), "thumbs": thumbs,
+                               "files": saved, "thumbs": thumbs,
                                "error": ERRORS.get(m.error, m.error) if m.error else "",
+                               "info": ("カスタマイズで選んだページがこのモデルにはありません（画像は作成していません）"
+                                        if "NO_PAGES_FOR_OPTIONS" in m.notes else ""),
                                "notes": ", ".join(m.notes), "folder": str(m.folder) if m.folder else "", "seconds": m.seconds})
             out.append({"name": inp.name, "status": inp.status, "statusLabel": STATUS_LABEL.get(inp.status, inp.status),
                         "error": ERRORS.get(inp.error, inp.error) if inp.error else "",

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Optional
 
 
 def resource_root() -> Path:
@@ -45,6 +46,17 @@ def user_data_dir() -> Path:
         p = Path(override)
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def app_output_root() -> Optional[Path]:
+    """Default output root (v8): the folder of MESHNOTE.exe (from source: the MESHNOTE_app folder).
+    MESHNOTE_OUTPUT_ROOT overrides it (tests, portable setups)."""
+    override = os.environ.get("MESHNOTE_OUTPUT_ROOT")
+    if override:
+        return Path(override)
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return resource_root()
 
 
 def default_output_dir() -> Path:

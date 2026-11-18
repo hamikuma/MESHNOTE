@@ -34,7 +34,7 @@ def blender():
 @pytest.fixture(scope="session")
 def fixtures_dir(blender):
     """Synthetic fixtures (regenerated once per session if missing)."""
-    if not (GEN / "f3_humanoid_rig" / "Mannequin.blend").exists():
+    if not (GEN / "f3_humanoid_rig" / "Mannequin.blend").exists() or not (GEN / "f14_two_rigs_anim" / "TwoAnimated.blend").exists():
         subprocess.run([blender.path, "--background", "--factory-startup", "--python",
                         str(ROOT / "scripts" / "make_fixtures.py"), "--", "--out", str(GEN)], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900)
@@ -45,3 +45,11 @@ def fixtures_dir(blender):
 def recorded_sample():
     from app.models import load_analysis
     return load_analysis(RECORDED / "sample" / "analysis.json")
+
+
+@pytest.fixture(autouse=True)
+def _output_next_to_input(monkeypatch):
+    """v8 writes next to MESHNOTE.exe by default. The other tests check the per-input folder logic with no
+    app folder (= next to the input); test_output_location.py checks the app-folder default itself."""
+    from app import paths
+    monkeypatch.setattr(paths, "app_output_root", lambda: None)

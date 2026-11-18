@@ -46,12 +46,13 @@ ApplicationWindow {
             }
             Item { Layout.fillWidth: true }
             MnSwitch {
-                text: "詳細モード"
+                objectName: "customizeSwitch"
+                text: "カスタマイズ"
                 font.pixelSize: 12
                 checked: app.detailMode
                 onToggled: app.setDetailMode(checked)
                 ToolTip.visible: hovered
-                ToolTip.text: "公開保護レイヤーのデザイン・解像度・出力先などを変更します。通常は不要です（次回起動時は元に戻ります）。"
+                ToolTip.text: "画像に出力するページと情報、公開保護レイヤーのデザイン・解像度・出力先などを変更します。通常は不要です（次回起動時は元に戻ります）。"
             }
         }
     }

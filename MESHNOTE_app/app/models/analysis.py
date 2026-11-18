@@ -3,6 +3,10 @@
 The worker writes plain JSON; this module validates the schema version and gives
 the layout/compositor typed, read-only access.  Unknown / unmeasured values stay
 ``None`` – they are never coerced to 0.
+
+Schema 1.1 adds ``material_usage``, ``shape_keys`` and ``animations``.  Files written by a 1.0
+worker load unchanged: shape key / animation names are then ``None`` (not measured), which is
+different from an empty list (measured, none present).
 """
 from __future__ import annotations
 
@@ -126,6 +130,56 @@ class Analysis:
         if objs is None:
             return None
         return sum(max(o.get("shape_keys", 0) - 1, 0) for o in objs)
+
+    @property
+    def materials_used(self) -> Optional[int]:
+        """Distinct materials assigned to at least one face; None if not measured."""
+        mu = self.raw.get("material_usage")
+        if isinstance(mu, dict):
+            c = mu.get("count")
+            return None if c is None else int(c)
+        if "materials" in self.raw and isinstance(self.raw.get("materials"), list):
+            # schema 1.0: the worker listed every material of a non-empty slot with its face count
+            return sum(1 for m in self.raw["materials"] if int(m.get("faces") or 0) > 0)
+        return None
+
+    @property
+    def shape_key_groups(self) -> Optional[list]:
+        """[{"mesh": label, "names": [...]}] for meshes with at least one non-reference key.
+        None = not measured (schema 1.0 or read error); [] = measured, none present."""
+        sk = self.raw.get("shape_keys")
+        if not isinstance(sk, dict) or sk.get("status") not in ("ok",):
+            return None
+        out = []
+        for g in sk.get("objects") or []:
+            names = [str(n) for n in g.get("names") or []]
+            if not names:
+                continue
+            objs = [str(o) for o in g.get("objects") or [g.get("mesh", "")]]
+            label = g.get("label") if len(objs) <= 1 else None
+            out.append({"mesh": str(label) if label else (", ".join(o for o in objs if o) or str(g.get("mesh", ""))),
+                        "names": names})
+        labels = [g["mesh"] for g in out]
+        for g, raw_g in zip(out, [x for x in sk.get("objects") or [] if x.get("names")]):
+            if labels.count(g["mesh"]) > 1:  # a shortened label must never merge two meshes
+                g["mesh"] = ", ".join(str(o) for o in raw_g.get("objects") or [raw_g.get("mesh", "")])
+        return out
+
+    @property
+    def animation_names(self) -> Optional[list]:
+        """Animation names of the analysed objects (model file + associated Unity clips).
+        None = not measured; [] = measured, none present (or the format has no animation)."""
+        an = self.raw.get("animations")
+        if not isinstance(an, dict):
+            return None
+        out = []
+        for n in list(an.get("names") or []):
+            n = str(n)
+            if n and n not in out:
+                out.append(n)
+        if an.get("status") == "error" and not out:
+            return None
+        return out
 
     @property
     def objects_without_uv(self) -> list:
