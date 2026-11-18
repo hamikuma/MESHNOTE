@@ -301,6 +301,7 @@ def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
     if inventory_only:
         assert ctrl.results[0]["models"][0]["files"] == 0
         assert not list(tmp_path.rglob("*.png"))
+        assert not (tmp_path / "MESHNOTE_Output").exists() or not any((tmp_path / "MESHNOTE_Output").iterdir())  # no empty folders
         ctrl.setOption("export_topology", True)
         app.processEvents()
     export = _find(win, "customExport")
@@ -334,6 +335,10 @@ def test_parts_from_result_panel(ui, tmp_path, fixtures_dir, inventory_only):
     if inventory_only:
         assert raw["meshnote"]["pages"]["01_topology"]["protection"]["opacity"] == 0.42
         assert not list(Path(original).glob("*/white/*.png"))
+        # only the exported part's folders exist (nothing for models / parts not exported)
+        dirs = sorted(p.relative_to(original).as_posix() for p in Path(original).rglob("*") if p.is_dir())
+        assert all(d == Path(part["folder"]).relative_to(original).as_posix() or Path(part["folder"]).relative_to(original).as_posix().startswith(d + "/")
+                   or d.startswith(Path(part["folder"]).relative_to(original).as_posix() + "/") for d in dirs), dirs
     ctrl.resetOptions()
     ctrl.setDetailMode(False)
 

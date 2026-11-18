@@ -612,3 +612,38 @@ def test_uv_texture_missing_preview_keeps_plain_fill():
     opts = ComposeOptions(show_uv_texture=True).normalized()
     sh = sheets.page_uv(an, opts, lambda k: sheets.Sheet(k, an, opts))[0]
     assert sh.uv_textured == []
+
+
+@pytest.mark.parametrize("design", ["image_frame", "topology_net", "custom_image"])
+def test_every_separate_figure_gets_a_motif(design, tmp_path):
+    """Selected parts far apart (ears at the head, tail at the hip) / UV islands in different corners:
+    each separate figure gets its own motif - none is left bare (only the largest got one before)."""
+    an = an_from(raw_sample())
+    opts = ComposeOptions(protection=design)
+    if design == "custom_image":
+        art = tmp_path / "art.png"
+        Image.new("RGBA", (64, 64), (38, 75, 128, 255)).save(art)
+        opts.custom_path = str(art)
+    opts = opts.normalized()
+    sh = sheets.Sheet("01_topology", an, opts)
+    if design == "custom_image":
+        sh.custom_art = (Image.open(opts.custom_path).convert("RGBA"), {})
+    fig = sheets.Rect(100, 300, 2000, 1900)
+    sh.figures.append(fig)
+    blobs = [(150, 350, 750, 800), (1300, 1500, 2050, 2150)]  # design px: upper-left / lower-right, wide gap
+    for x0, y0, x1, y1 in blobs:
+        sh.mask[sh.px(y0):sh.px(y1), sh.px(x0):sh.px(x1)] = 255
+    _, _ = sh.finalize(3)
+    assert sh.protection["applied"] and sh.protection["clusters"] == 2 and sh.protection["clusters_protected"] == 2
+    A = np.asarray(sh.protection_layer.getchannel("A"))
+    for x0, y0, x1, y1 in blobs:
+        assert (A[sh.px(y0):sh.px(y1), sh.px(x0):sh.px(x1)] > 0).mean() > 0.05, (x0, y0)
+
+
+def test_tiny_specks_get_no_motif_of_their_own():
+    an = an_from(raw_sample())
+    opts = ComposeOptions().normalized()
+    sh = sheets.Sheet("01_topology", an, opts)
+    sh.mask[sh.px(300):sh.px(1500), sh.px(200):sh.px(1400)] = 255
+    sh.mask[sh.px(2000):sh.px(2010), sh.px(2000):sh.px(2010)] = 255  # a speck far away
+    assert len(sh._hide_targets(sh.pbox(sheets.Rect(100, 200, 2200, 2000)))) == 1

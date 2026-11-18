@@ -253,64 +253,76 @@ class Sheet:
     def pbox(self, r: Rect):
         return (self.px(r.x), self.px(r.y), self.px(r.r), self.px(r.b))
 
-    def _hide_target(self, box):
-        """Pixel box of the structure actually drawn inside box (the frame artwork is sized to it).
-        Very small content gets a minimum box (~22 % of the page) so the frame stays recognisable."""
+    CLUSTER_GAP = 0.12  # an empty gap wider than this share of the drawing separates figures
+    CLUSTER_MIN_SHARE = 0.03  # clusters with less of the drawn pixels get no motif of their own
+
+    def _hide_targets(self, box) -> list:
+        """Pixel boxes of the separate structures actually drawn inside box, largest first (the artwork is
+        sized to each). Figures split by a wide empty gap (e.g. selected parts far apart, UV islands in
+        different corners) each get their own box, so none is left without a motif; tiny specks are
+        ignored. Very small content gets a minimum box (~22 % of the page) so the frame stays recognisable."""
         x0, y0, x1, y1 = max(0, box[0]), max(0, box[1]), min(self.res, box[2]), min(self.res, box[3])
-        sub = self.mask[y0:y1, x0:x1] > 40
-        ys, xs = np.nonzero(sub)
-        if len(xs) == 0:
-            return (x0, y0, x1, y1)
-        t = [x0 + xs.min(), y0 + ys.min(), x0 + xs.max() + 1, y0 + ys.max() + 1]
-        # separate figures (a wide empty gap between them): take the one with the most drawing,
-        # so the frame lies on a figure instead of the empty space between them
-        for _ in range(2):
-            sub = self.mask[t[1]:t[3], t[0]:t[2]] > 40
-            changed = False
-            for axis in (0, 1):  # 0: gap between columns, 1: gap between rows
-                occ = sub.any(axis=axis)
-                n = len(occ)
-                runs, start = [], None
-                for i, v in enumerate(list(occ) + [False]):
-                    if v and start is None:
-                        start = i
-                    elif not v and start is not None:
-                        runs.append((start, i))
-                        start = None
-                if len(runs) < 2:
-                    continue
-                gaps = [runs[k + 1][0] - runs[k][1] for k in range(len(runs) - 1)]
-                if max(gaps) < 0.12 * n:
-                    continue
-                # split at gaps wider than 12 % and keep the group with the most pixels
-                groups, cur = [], [runs[0]]
-                for k, g in enumerate(gaps):
-                    if g >= 0.12 * n:
-                        groups.append(cur)
-                        cur = []
-                    cur.append(runs[k + 1])
-                groups.append(cur)
-                cnt = sub.sum(axis=axis)
-                best = max(groups, key=lambda gr: sum(int(cnt[a:b].sum()) for a, b in gr))
-                a, b = best[0][0], best[-1][1]
-                if axis == 0:
-                    t[0], t[2] = t[0] + a, t[0] + b
-                else:
-                    t[1], t[3] = t[1] + a, t[1] + b
-                sub2 = self.mask[t[1]:t[3], t[0]:t[2]] > 40
-                ys2, xs2 = np.nonzero(sub2)
-                if len(xs2):
-                    t = [t[0] + xs2.min(), t[1] + ys2.min(), t[0] + xs2.max() + 1, t[1] + ys2.max() + 1]
-                changed = True
-                break
-            if not changed:
-                break
+        m = self.mask > 40
+
+        def tight(t):
+            ys, xs = np.nonzero(m[t[1]:t[3], t[0]:t[2]])
+            if not len(xs):
+                return None
+            return [t[0] + xs.min(), t[1] + ys.min(), t[0] + xs.max() + 1, t[1] + ys.max() + 1]
+
+        def cut(t, depth=0):
+            sub = m[t[1]:t[3], t[0]:t[2]]
+            if depth < 6:
+                for axis in (0, 1):  # 0: gap between columns, 1: gap between rows
+                    occ = sub.any(axis=axis)
+                    n = len(occ)
+                    runs, start = [], None
+                    for i, v in enumerate(list(occ) + [False]):
+                        if v and start is None:
+                            start = i
+                        elif not v and start is not None:
+                            runs.append((start, i))
+                            start = None
+                    gaps = [runs[k + 1][0] - runs[k][1] for k in range(len(runs) - 1)]
+                    if not gaps or max(gaps) < self.CLUSTER_GAP * n:
+                        continue
+                    groups, cur = [], [runs[0]]
+                    for k, g in enumerate(gaps):
+                        if g >= self.CLUSTER_GAP * n:
+                            groups.append(cur)
+                            cur = []
+                        cur.append(runs[k + 1])
+                    groups.append(cur)
+                    out = []
+                    for gr in groups:
+                        a, b = gr[0][0], gr[-1][1]
+                        part = [t[0] + a, t[1], t[0] + b, t[3]] if axis == 0 else [t[0], t[1] + a, t[2], t[1] + b]
+                        part = tight(part)
+                        if part:
+                            out += cut(part, depth + 1)
+                    return out
+            return [(t, int(sub.sum()))]
+
+        whole = tight([x0, y0, x1, y1])
+        if whole is None:
+            return [(x0, y0, x1, y1)]
+        clusters = sorted(cut(whole), key=lambda c: -c[1])
+        total = max(1, sum(c[1] for c in clusters))
+        keep = [t for t, n in clusters if n >= self.CLUSTER_MIN_SHARE * total] or [clusters[0][0]]
         mn = self.px(520)
-        for a, b, lo, hi in ((0, 2, x0, x1), (1, 3, y0, y1)):
-            if t[b] - t[a] < mn:
-                c = (t[a] + t[b]) / 2
-                t[a], t[b] = int(max(lo, c - mn / 2)), int(min(hi, c + mn / 2))
-        return tuple(t)
+        out = []
+        for t in keep:
+            t = list(t)
+            for a, b, lo, hi in ((0, 2, x0, x1), (1, 3, y0, y1)):
+                if t[b] - t[a] < mn:
+                    c = (t[a] + t[b]) / 2
+                    t[a], t[b] = int(max(lo, c - mn / 2)), int(min(hi, c + mn / 2))
+            out.append(tuple(t))
+        return out
+
+    def _hide_target(self, box):
+        """The largest separate structure drawn inside box (see _hide_targets)."""
+        return self._hide_targets(box)[0]
 
     def _dim_background(self):
         """Lighten the background drawing only right under the text and tree connectors, so the
@@ -336,17 +348,36 @@ class Sheet:
                        forbidden=list(self.text_boxes) + [self.pbox(r) for r in self.forbid_rects],
                        keep_points=[(self.px(x), self.px(y)) for x, y in self.keep_points],
                        avoid=self.avoid, seed=seed, regions=[self.pbox(r) for r in regions])
-        target = self._hide_target(self.pbox(hide or area))
+        targets = self._hide_targets(self.pbox(hide or area))
         if self.opts.protection == "custom_image":
             art, details = self.custom_art
             if not content.any():
                 return None, dict(details, design="custom_image", applied=False, reason="図形のない領域")
-            layer, metrics = P.render_image_frame(inp, target, "custom_image", art, size_share=self.opts.protection_size / 100)
+            render = lambda t: P.render_image_frame(inp, t, "custom_image", art, size_share=self.opts.protection_size / 100)
+        else:
+            render = lambda t: P.render(self.opts.protection, inp, self.k, target=t, opacity=self.opts.opacity,
+                                        size_share=self.opts.protection_size / 100)
+        # one motif per separate figure (same seed: the same tone on the whole page)
+        layer, metrics, per = None, None, []
+        for t in targets:
+            lay, mt = render(t)
+            per.append(mt)
+            if lay is None:
+                continue
+            if layer is None:
+                layer, metrics = lay, mt
+            else:
+                layer.alpha_composite(lay)
+        if metrics is None:
+            metrics = per[0]
+        if len(targets) > 1:
+            metrics = dict(metrics, clusters=len(targets), clusters_protected=sum(1 for mt in per if mt.get("applied")),
+                           cluster_boxes=[mt.get("frame_box") for mt in per])
+        if self.opts.protection == "custom_image":
             metrics.update(details)
-            if self.opts.opacity and not np.any((np.asarray(layer.getchannel("A")) > 0) & (content > 0)):
+            if self.opts.opacity and (layer is None or not np.any((np.asarray(layer.getchannel("A")) > 0) & (content > 0))):
                 raise ValueError("カスタム画像が図形と重なりません。画像を選び直してください")
-            return layer, metrics
-        return P.render(self.opts.protection, inp, self.k, target=target, opacity=self.opts.opacity, size_share=self.opts.protection_size / 100)
+        return layer, metrics
 
     def _protect_each_region(self, base: Image.Image, seed: int):
         """UV pages with several layouts: every tile gets its own motif, sized to the UV drawn in

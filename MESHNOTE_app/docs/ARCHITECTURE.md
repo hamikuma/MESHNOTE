@@ -11,6 +11,8 @@
 | なし | `protection="none"`（カスタマイズのみ）：`Sheet.finalize` で保護レイヤーを描かず、`protection.reason = "turned off in customise"` |
 | サムネイル | `app/assets/protection/thumbs/<design>.png`（400×240、透明。`scripts/make_protection_thumbs.py` で再生成）。`AppController.protectionDesigns`（value / label / thumb の file URL）→ QML `components/DesignPicker.qml`（2列のカード、白地にサムネイル、選択中は枠とチェック。「なし」は文字表示） |
 | 出力先 | `paths.app_output_root()`：凍結時は `sys.executable` のフォルダ、ソース実行時は `MESHNOTE_app`、`MESHNOTE_OUTPUT_ROOT` で上書き。`batch.session_dir` の優先順は custom（カスタマイズの出力先）＞ **app（既定）** ＞ sibling（入力の隣）＞ fallback（ピクチャ）。結果画面で sibling / fallback の理由を表示 |
+| 離れた図形ごとの保護 | `Sheet._hide_targets`：描画範囲を幅12%以上の空白で再帰的に分割し、描画画素の3%以上を占める塊ごとに保護モチーフを1つずつ置く（同じシードで色調は共通）。以前は最大の塊だけに置いていたため、離れたパーツや別の隅にある UV 島に透かしが付かなかった。指標 `clusters` / `clusters_protected` / `cluster_boxes` |
+| パーツ別出力の空フォルダ | 「解析する作品をここにドロップ」（`analyze_only`）では出力フォルダ・モデルフォルダ・analysis.log を作らない。パーツを出力したときに `_write_model` が必要なフォルダだけを作る |
 | 02 UV テクスチャ色 | カスタマイズ「UVの奥にテクスチャの色をつける」（`show_uv_texture`、既定オフ、「既定に戻す」で戻る／「すべて選択」の対象外）。ワーカーは各 UV グループのベースカラー画像（found / relinked のみ・UDIM 除外）をメモリ上のコピーで長辺 1024px に縮小し、sRGB の uint8 RGBA（上端＝V1）として `geo/uv_XX_tex.npz` に保存（`groups[].texture_preview`）。`sheets.paint_uv_texture` が UV 島の塗り（under レイヤー）の範囲だけに敷き、線・斜線・保護レイヤーはその上。透明な画素は従来の淡色の塗り。描いたグループは `Sheet.uv_textured` |
 | 02 UV | 重なり候補の注記行（赤い見本＋「UVの重なり候補（左右で同じUVを使う場合も含む）」）を削除。赤い斜線は従来どおり描き、注記の高さは UV 区画に回す。カスタマイズの項目名は「UVの重なり表示（赤い斜線）」（`show_uv_overlap_note`、OFF で斜線なし） |
 | テスト | `tests/test_output_location.py` を追加。`conftest` の autouse フィクスチャで他のテストは app フォルダなし（＝入力の隣）として従来の判定を検証 |

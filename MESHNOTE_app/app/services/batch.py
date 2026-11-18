@@ -387,8 +387,7 @@ def _process_model(path: Path, rel: str, mid: str, root: Path, out_dir: Path, bl
         if opts.analyze_only:
             if model_digest(path, root) != before:
                 raise ValueError("解析中にモデルが変更されました。もう一度ドロップしてください")
-            res.folder = out_dir / mid
-            res.folder.mkdir()
+            res.folder = out_dir / mid  # created only when parts are exported into it (no empty folders)
             res.status = "ok"
             res.notes.append("INVENTORY_ONLY")
             res.seconds = round(time.time() - t0, 1)
@@ -686,7 +685,8 @@ def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = 
                 log(f"no supported model files ({inp.error})")
                 continue
             out_dir, loc = session_dir(p, fallback_root, override_root)
-            out_dir.mkdir(parents=True, exist_ok=True)
+            if not opts.analyze_only:  # part selection: folders appear only for the parts really exported
+                out_dir.mkdir(parents=True, exist_ok=True)
             inp.out_dir, inp.location = out_dir, loc
             ids = model_ids([r for _, r, _ in models])
             names = [Path(r).name for _, r, _ in models]
@@ -725,7 +725,7 @@ def run_batch(paths: list, blender: str, *, options: Optional[ComposeOptions] = 
                 shutil.rmtree(t_, ignore_errors=True)
             if inp.error:
                 log(f"input failed: {inp.error}")
-            if inp.out_dir is not None:
+            if inp.out_dir is not None and inp.out_dir.is_dir():
                 c = {s: sum(1 for m in inp.models if m.status == s) for s in ("ok", "partial", "failed", "cancelled")}
                 log(f"summary: ok {c['ok']} / partial {c['partial']} / failed {c['failed']} / cancelled {c['cancelled']}")
                 try:
