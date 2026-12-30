@@ -1,11 +1,11 @@
 <#
   MESHNOTE — Windows build script (one-folder distribution)
 
-  Usage (PowerShell, from the repository root):
+  Usage (PowerShell, from MESHNOTE_app):
       powershell -ExecutionPolicy Bypass -File .\build.ps1            # venv + deps + tests + build
       powershell -ExecutionPolicy Bypass -File .\build.ps1 -SkipTests
 
-  Output: E:\MESHNOTE\release\MESHNOTE\MESHNOTE.exe  (..\release, next to MESHNOTE_app; overwritten on every
+  Output: ..\release\MESHNOTE\MESHNOTE.exe  (..\release, next to MESHNOTE_app; overwritten on every
           build - including MESHNOTE_Output inside it. Zip the whole release\MESHNOTE folder to distribute)
   Requirements: Python 3.12 x64 (py launcher), internet access for pip on first run.
 #>

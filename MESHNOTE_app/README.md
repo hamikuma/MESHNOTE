@@ -1,5 +1,13 @@
 # MESHNOTE
 
+Windows 向けの 3D モデル解析ツールです。Blender でモデルを読み込み、ワイヤーフレーム、UV、ボーン、シェイプキーとアニメーションの一覧を掲載用の画像にまとめます。
+
+[使い方](docs/USER_GUIDE.md) · [開発への参加](CONTRIBUTING.md) · [第三者ライセンス](licenses/THIRD_PARTY.md)
+
+本体と付属のアイコン・保護画像・合成サンプル・テストデータは MIT License です。全文はリポジトリ直下の `LICENSE`、配布版では `_internal/licenses/LICENSE` にあります。
+
+配布版はフォルダごと展開し、`MESHNOTE.exe` を起動します。手元にモデルがない場合は、同梱の合成人型モデルで試せます。入力には信頼できるファイルを使い、掲載前にモデルの利用条件を確認してください。
+
 **作品フォルダ・ZIP・.unitypackage・モデルファイルを MESHNOTE（ウィンドウ、または MESHNOTE.exe／ショートカットのアイコン）にドロップするだけ。** 含まれる全モデルを解析し、BOOTH 掲載用の透過 PNG を自動で保存します。モデル選択・解析開始・保存の操作はありません。
 
 ---
@@ -45,13 +53,18 @@ MESHNOTE_Output\〈入力名〉\〈モデル〉\
 
 ## 開発・テスト・ビルド（Windows / PowerShell）
 
+リポジトリを取得し、ルートから以下を実行します。Python 3.12 x64 と Python Launcher を使用します。
+
 ```powershell
+Set-Location MESHNOTE_app
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe app\main.py <フォルダやZIP>     # 引数で渡すとドロップと同じく自動処理
+.\.venv\Scripts\python.exe app\main.py                    # 終了してから次のコマンドへ
 .\.venv\Scripts\python.exe -m pytest -q tests             # Blender があれば実ファイル解析も実行
-powershell -ExecutionPolicy Bypass -File .\build.ps1      # PyInstaller one-folder → ..\release\MESHNOTE\MESHNOTE.exe（毎回上書き）
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -SkipTests
 ```
+
+**ビルドは `..\release\MESHNOTE\` を丸ごと置き換えます。** その中の `MESHNOTE_Output` も消えるため、必要な出力は先に移してください。配布時は `MESHNOTE.exe` と `_internal` を含むフォルダ全体を使用します。
 
 | スクリプト | 内容 |
 |---|---|
@@ -62,7 +75,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1      # PyInstaller one-fold
 | `scripts/check_outputs.py` | 出力の全数検査（`transparent\` と `white\` のファイル名一致、アルファ、白＝透明の白合成、保護レイヤーの指標、ボーン階層のページ数） |
 | `scripts/review_600.py` | 出力フォルダの全ページを 600×600 に縮小した確認シート（白版、透明版×濃灰・写真）を作成 |
 
-構成は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、テスト結果と未検証項目は [docs/TEST_REPORT.md](docs/TEST_REPORT.md)、ライセンスは [licenses/THIRD_PARTY.md](licenses/THIRD_PARTY.md)。
+過去の設計と検証記録は [v8 の構成](docs/ARCHITECTURE.md) と [v7 のテストレポート](docs/TEST_REPORT.md) にあります。現在の動作確認には上記のテストを使用してください。
 
 ## パーツ別出力とカスタム画像
 

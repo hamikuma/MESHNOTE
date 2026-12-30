@@ -6,11 +6,14 @@ MESHNOTE の配布物（PyInstaller one-folder ビルド）には以下が含ま
 |---|---|---|---|
 | Python | 3.12 | PSF License (`Python-LICENSE.txt`) | runtime |
 | Qt 6 / PySide6 / Shiboken6 (PySide6-Essentials) | 6.10.x | **LGPL-3.0** (`LGPL-3.0.txt`, `GPL-3.0.txt`) | 動的リンク（DLLとして `_internal/PySide6` に同梱、改変なし） |
-| Pillow | 11+ | MIT-CMU (HPND) (`Pillow-LICENSE.txt`) | image composition |
-| NumPy | 2.x | BSD-3-Clause (`numpy-LICENSE.txt`) | geometry arrays |
+| Pillow | 11–13 | HPND ほか (`Pillow/`) | image composition |
+| NumPy | 2.x | BSD-3-Clause ほか (`numpy/`) | geometry arrays |
+| PyInstaller | 6.11+ | GPL-2.0-or-later + Bootloader Exception (`PyInstaller/`) | bootloader |
 | Noto Sans CJK JP | 2.004 | SIL OFL 1.1 (`NotoSansCJK-OFL.txt`) | Japanese text in UI & images |
 | Inter | 4.x | SIL OFL 1.1 (`Inter-OFL.txt`) | Latin UI & labels |
 | Lora | 3.x | SIL OFL 1.1 (`Lora-OFL.txt`) | Editorial theme titles |
+
+配布版では `_internal/licenses/` がこの表の基準です。Pillow・NumPy・PyInstaller の各ディレクトリには、ビルド時に使用したパッケージからライセンス文書をコピーします。ソースから開発する場合は仮想環境の `Lib/site-packages/*-*.dist-info/licenses/` も参照してください。
 
 ## LGPL (Qt / PySide6) について
 - Qt と PySide6 は改変せず、共有ライブラリ（DLL / .pyd）として同梱しています。利用者は同梱の Qt/PySide6 を、互換性のある別ビルドに差し替えることができます（`_internal/PySide6/` 以下を置換）。

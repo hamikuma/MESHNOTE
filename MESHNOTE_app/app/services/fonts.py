@@ -1,4 +1,4 @@
-"""Bundled fonts (see licenses/FONTS.md). Japanese: Noto Sans CJK JP, Latin: Inter / Lora."""
+"""Bundled fonts (see licenses/THIRD_PARTY.md). Japanese: Noto Sans CJK JP, Latin: Inter / Lora."""
 from __future__ import annotations
 
 from functools import lru_cache

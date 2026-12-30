@@ -1,4 +1,18 @@
-# E:\MESHNOTE root: only the source (MESHNOTE_app) and these rule files are tracked
+# Local builds, private samples and settings
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+*.blend
+!/MESHNOTE_app/app/assets/sample/MESHNOTE_Sample_Mannequin.blend
+*.fbx
+*.vrm
+*.glb
+*.gltf
+*.obj
+*.zip
 /release/
 /samples/
 /MESHNOTE_Output/

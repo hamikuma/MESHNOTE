@@ -6,3 +6,8 @@ __pycache__/
 tests/.userdata/
 tests/fixtures/generated/
 .pytest_cache/
+MESHNOTE_Output/
+*.blend[0-9]*
+*.log
+.idea/
+.vscode/

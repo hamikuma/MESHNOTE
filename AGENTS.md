@@ -1,9 +1,9 @@
 # MESHNOTE — rules for every coding agent (Claude Code, Codex, ...)
 
 ## Folder layout (E:\MESHNOTE)
-- `MESHNOTE_app\` — the source (the only thing tracked in git besides this file and CLAUDE.md)
+- `MESHNOTE_app\` — the source. Root files tracked in git are README.md, LICENSE, .gitignore, AGENTS.md and CLAUDE.md.
 - `release\MESHNOTE\MESHNOTE.exe` — the latest build (overwritten by every build; `release\` is not tracked)
-- `samples\` — test works such as `Mamehinata1.60` (not tracked)
+- `samples\` — local test works (not tracked)
 - Do not create other folders at the root. Temporary/verification output goes to a temp directory and is deleted afterwards.
 
 ## Required after every change (no exceptions)
